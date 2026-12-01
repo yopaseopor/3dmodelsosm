@@ -20,6 +20,21 @@ if (typeof window !== 'undefined' && window.globalDebugConfig) {
     };
 }
 
+// Overlay layers are the heaviest data path: once loaded, every feature stays
+// in memory for the life of the page, and there is no LRU for "the user turned
+// a layer on". They are still reported centrally so the memory panel can show
+// how many layers are resident and how many features they contain — the two
+// numbers that explain most of the heap on a city-sized session.
+const overlayBudget = (typeof window !== 'undefined' && window.resourceBudget &&
+    window.resourceBudget.account)
+    ? window.resourceBudget.account('overlayLayers', {
+        label: 'Overlay layers',
+        unit: 'layers',
+        note: 'feature counts; these stay loaded until the page is reloaded',
+        priority: 110
+    })
+    : null;
+
 // Function to convert overlay to OpenLayers layer
 function createOlLayer(overlay) {
     // Spinner element
@@ -29,6 +44,18 @@ function createOlLayer(overlay) {
     }
     
     let vectorSource;
+
+    // One ingest per layer, ever.
+    //
+    // The loader used to decide "already loaded?" by counting features, so
+    // until the very last feature was added (which is the whole load) any
+    // second trigger — OL re-requesting the source, the layer toggled off and
+    // on, the change:visible handler — started a COMPLETE second parse and
+    // model assignment of the same file. Two runs racing on one source is both
+    // the slowest and the most confusing failure mode: features appear twice
+    // and the spinner never settles. Now the first trigger claims the layer and
+    // a failure releases it so a retry is still possible.
+    let ingestStarted = false;
 
     /**
      * Turn one parsed GeoJSON object into features on the map.
@@ -98,6 +125,26 @@ function createOlLayer(overlay) {
                     if (opts && opts.onDone) opts.onDone();
                 };
 
+            // Put features on the map WHILE they are being prepared, not after.
+            //
+            // Everything used to accumulate in `features` and go in with ONE
+            // vectorSource.addFeatures(features) at the end. Two consequences,
+            // both of which read as "the overlay is lazy": the map stayed empty
+            // until the very last feature had its model assigned, and then the
+            // single add built the whole R-tree, re-styled every feature and
+            // triggered one enormous render in a single task — a hard freezes
+            // right at 100%. Adding the newly assigned slice every few
+            // milliseconds keeps each add small (an intact spatial index each
+            // time, but only for the new features) and the overlay visibly
+            // grows instead of appearing all at once at the end.
+            let flushed = 0;
+            const flushAssigned = upTo => {
+                if (upTo <= flushed) return;
+                const slice = features.slice(flushed, upTo);
+                flushed = upTo;
+                if (slice.length) vectorSource.addFeatures(slice);
+            };
+
             await new Promise((resolve, reject) => {
                 assignAll(features, (feature, index) => {
                     if (index < 5 && debugConfig.enabled && debugConfig.logFeatureProcessing) {
@@ -109,10 +156,22 @@ function createOlLayer(overlay) {
                     onError: (feature, error, index) => {
                         console.error('Overlay "' + overlay.title + '" feature ' + index + ' failed, skipping this feature only:', error);
                     },
+                    // progressive calls this after every time slice, so the
+                    // map receives a small batch per frame while the sweep runs.
+                    onProgress: done => {
+                        try { flushAssigned(done); }
+                        catch (error) { console.error('Overlay "' + overlay.title + '": adding features failed:', error); }
+                    },
                     onDone: () => {
                         try {
                             if (debugConfig.enabled && debugConfig.logOverlayLoading) console.log('Added ' + features.length + ' features for ' + overlay.title);
-                            vectorSource.addFeatures(features);
+                            flushAssigned(features.length);
+                            if (overlayBudget) {
+                                overlayBudget.set(overlay.geojson || overlay.title, 0, {
+                                    features: features.length,
+                                    name: overlay.title
+                                });
+                            }
                             window.dispatchEvent(new CustomEvent('overlayFeaturesLoaded'));
                             resolve();
                         } catch (error) {
@@ -132,7 +191,8 @@ function createOlLayer(overlay) {
             format: new ol.format.GeoJSON(),
             loader: function(extent, resolution, projection) {
                 // For GeoJSON files, load immediately when first requested
-                if (vectorSource.getFeatures().length === 0) {
+                if (!ingestStarted && vectorSource.getFeatures().length === 0) {
+                    ingestStarted = true;
                     // Show spinner before fetch
                     setOverlaySpinner(true);
                     const url = overlay.geojson;
@@ -143,6 +203,7 @@ function createOlLayer(overlay) {
                     if (precharged) {
                         console.log('⚡ Using precharged data for ' + overlay.title);
                         ingestGeoJSON(precharged, projection).catch(error => {
+                            ingestStarted = false;
                             console.error('Error loading GeoJSON data for ' + overlay.title + ':', error);
                         });
                         return;
@@ -159,6 +220,7 @@ function createOlLayer(overlay) {
                             return ingestGeoJSON(blob, projection);
                         })
                         .catch(error => {
+                            ingestStarted = false;
                             setOverlaySpinner(false);
                             console.error('Error loading GeoJSON data for ' + overlay.title + ':', error);
                         });
@@ -206,6 +268,16 @@ function createOlLayer(overlay) {
                             }
                         }
 
+                        // Same incremental hand-off as the file path above: show
+                        // each newly prepared slice instead of one add at the end.
+                        let flushed = 0;
+                        const flushAssigned = upTo => {
+                            if (upTo <= flushed) return;
+                            const slice = features.slice(flushed, upTo);
+                            flushed = upTo;
+                            if (slice.length) vectorSource.addFeatures(slice);
+                        };
+
                         await new Promise((resolve, reject) => {
                             const assignAll = window.progressive && window.progressive.forEach
                                 ? window.progressive.forEach
@@ -223,9 +295,13 @@ function createOlLayer(overlay) {
                                 onError: (feature, error, index) => {
                                     console.error('Overpass overlay "' + overlay.title + '" feature ' + index + ' failed:', error);
                                 },
+                                onProgress: done => {
+                                    try { flushAssigned(done); }
+                                    catch (error) { console.error('Overpass overlay "' + overlay.title + '": adding features failed:', error); }
+                                },
                                 onDone: () => {
                                     try {
-                                        vectorSource.addFeatures(features);
+                                        flushAssigned(features.length);
                                         window.dispatchEvent(new CustomEvent('overlayFeaturesLoaded'));
                                         setOverlaySpinner(false);
                                         resolve();
@@ -266,7 +342,7 @@ function createOlLayer(overlay) {
     // For GeoJSON overlays, ensure loader runs when layer becomes visible
     if (overlay.geojson) {
         layer.on('change:visible', function() {
-            if (layer.getVisible() && vectorSource.getFeatures().length === 0) {
+            if (layer.getVisible() && !ingestStarted && vectorSource.getFeatures().length === 0) {
                 if (debugConfig.enabled && debugConfig.logOverlayLoading) console.log('🎯 Layer became visible, triggering GeoJSON loader for', overlay.title);
                 // Trigger the loader manually
                 vectorSource.loadFeatures([0, 0, 0, 0], 0, window.map.getView().getProjection());
@@ -651,23 +727,30 @@ function assignModelToFeature(feature, allFeatures = null) {
                     feature.set('modelHeightOffset', modelConfig.heightOffset);
                     feature.set('modelRotation', modelConfig.rotation);
                     
-                    // Log bearing and rotation information
-                    console.log(`� Model ${modelFilename} orientation info for point feature:`);
-                    console.log(`  📍 Position: [${lonLat[0].toFixed(6)}, ${lonLat[1].toFixed(6)}]`);
-                    console.log(`  🔄 Final rotation: [${modelConfig.rotation.join(', ')}]`);
-                    console.log(`  📍 Feature ID: ${properties.id || 'unknown'}, Tags:`, tagsObj);
+                    // Log bearing and rotation information.
+                    // Gated: this runs once per feature, and an overlay with a
+                    // few thousand POIs produced ~6 console.log calls each
+                    // (with live object arguments) — tens of thousands of log
+                    // messages per load, which is slow on its own and
+                    // suppresses GC of every feature referenced.
+                    if (debugConfig.enabled && debugConfig.logModelAssignment) {
+                        console.log(`Model ${modelFilename} orientation info for point feature:`);
+                        console.log(`  Position: [${lonLat[0].toFixed(6)}, ${lonLat[1].toFixed(6)}]`);
+                        console.log(`  Final rotation: [${modelConfig.rotation.join(', ')}]`);
+                        console.log(`  Feature ID: ${properties.id || 'unknown'}, Tags:`, tagsObj);
+                    }
                 } else {
                     // Default height offset if no config
                     feature.set('modelHeightOffset', 0);
                 }
-                
-                console.log(`🛤️ SUCCESS: Placed single model at point for line-treated feature with tags:`, tagsObj);
+
+                if (debugConfig.enabled && debugConfig.logModelAssignment) {
+                    console.log(`Placed single model at point for line-treated feature with tags:`, tagsObj);
+                }
             }
             
         } else {
             // Handle point models (existing functionality)
-            console.log(`🎯 Applying point model ${modelFilename}`);
-            
             // Set the model property for ol-cesium to use - use Cesium Model options object
             const modelUrl = `/3dmodelsosm/src/models/${modelFilename}`;
             const modelOptions = {
@@ -684,20 +767,25 @@ function assignModelToFeature(feature, allFeatures = null) {
                 feature.set('modelHeightOffset', modelConfig.heightOffset);
                 feature.set('modelRotation', modelConfig.rotation);
                 
-                // Log bearing and rotation information
-                const bearing = wayCoordinates && nodeIndex !== null ? 
-                    window.models.calculateBearing(wayCoordinates, nodeIndex) : 
-                    (tagsObj._parentWayBearing !== undefined ? tagsObj._parentWayBearing : null);
-                console.log(`🎯 Model ${modelFilename} orientation info:`);
-                console.log(`  📐 Bearing at node ${nodeIndex}: ${bearing ? (bearing * 180 / Math.PI).toFixed(2) : 'N/A'}°`);
-                console.log(`  🔄 Final rotation: [${modelConfig.rotation.join(', ')}] (Y-axis: ${(modelConfig.rotation[1] * 180 / Math.PI).toFixed(2)}°)`);
-                console.log(`  📍 Feature ID: ${properties.id || 'unknown'}, Tags:`, tagsObj);
+                // Log bearing and rotation information (gated: once per
+                // feature, so an ungated block here dominates a big load).
+                if (debugConfig.enabled && debugConfig.logModelAssignment) {
+                    const bearing = wayCoordinates && nodeIndex !== null ? 
+                        window.models.calculateBearing(wayCoordinates, nodeIndex) : 
+                        (tagsObj._parentWayBearing !== undefined ? tagsObj._parentWayBearing : null);
+                    console.log(`Model ${modelFilename} orientation info:`);
+                    console.log(`  Bearing at node ${nodeIndex}: ${bearing ? (bearing * 180 / Math.PI).toFixed(2) : 'N/A'}°`);
+                    console.log(`  Final rotation: [${modelConfig.rotation.join(', ')}] (Y-axis: ${(modelConfig.rotation[1] * 180 / Math.PI).toFixed(2)}°)`);
+                    console.log(`  Feature ID: ${properties.id || 'unknown'}, Tags:`, tagsObj);
+                }
             } else {
                 // Default height offset if no config
                 feature.set('modelHeightOffset', 0);
             }
 
-            console.log(`🎯 SUCCESS: Assigned point model ${modelFilename} to feature with tags:`, tagsObj);
+            if (debugConfig.enabled && debugConfig.logModelAssignment) {
+                console.log(`Assigned point model ${modelFilename} to feature with tags:`, tagsObj);
+            }
         }
     }
 }

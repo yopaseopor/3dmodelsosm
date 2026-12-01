@@ -230,6 +230,11 @@
 	     It replaces requestIdleCallback, which Firefox starves under Cesium
 	     (67.5s -> 3.9s on the 3854-feature Paris file when it was measured). -->
 	<script src="src/progressive.js"></script>
+	<!-- Central memory/data budget manager: every cache registers here, the
+	     budgets are enforced by LRU eviction, and one panel shows each
+	     subsystem's quantities, bytes and percentages plus the JS heap.
+	     It must load before the modules that register accounts. -->
+	<script src="src/resource_budget.js"></script>
 	<!-- Size- and memory-bounded background pre-charge; precharge.take() hands
 	     small parsed overlays to the loader and releases the cache reference. -->
 	<script src="src/precharge.js"></script>

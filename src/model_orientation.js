@@ -413,13 +413,20 @@
         };
 
         // Coarse grid so this stays near-linear rather than O(n^2) per layer.
+        // CELL is in degrees (~110 m at this latitude) while `tolerance` is in
+        // METRES. Padding the cell box by the tolerance as-is treated 3 m as 3
+        // degrees, so every way covered a ~6000 x 6000 cell box, fell into the
+        // `oversized` fallback, and was compared against every other way: the
+        // whole step was O(n^2) — 900 ways took ~13 s before a single model was
+        // oriented. Pad by one cell instead: any two ways within a few metres
+        // still share a cell, and the comparison stays local.
         const CELL = 0.001, cells = new Map(), oversized = [];
         for (let i = 0; i < index.length; i++) {
             const xs = index[i].coords.map(c => c[0]), ys = index[i].coords.map(c => c[1]);
-            const x0 = Math.floor((Math.min.apply(null, xs) - tolerance) / CELL);
-            const x1 = Math.floor((Math.max.apply(null, xs) + tolerance) / CELL);
-            const y0 = Math.floor((Math.min.apply(null, ys) - tolerance) / CELL);
-            const y1 = Math.floor((Math.max.apply(null, ys) + tolerance) / CELL);
+            const x0 = Math.floor(Math.min.apply(null, xs) / CELL) - 1;
+            const x1 = Math.floor(Math.max.apply(null, xs) / CELL) + 1;
+            const y0 = Math.floor(Math.min.apply(null, ys) / CELL) - 1;
+            const y1 = Math.floor(Math.max.apply(null, ys) / CELL) + 1;
             if ((x1 - x0 + 1) * (y1 - y0 + 1) > 256) { oversized.push(i); continue; }
             for (let x = x0; x <= x1; x++) {
                 for (let y = y0; y <= y1; y++) {
@@ -456,7 +463,85 @@
         index.forEach((w, i) => {
             w.flip = angleBetween(w.direction, index[reps[i]].direction) > Math.PI / 2;
         });
+
+        attachLookupGrid(index);
         return index;
+    }
+
+    // ---------------------------------------------------------------------
+    // Lookup grid — what bearingFor() searches instead of every way
+    // ---------------------------------------------------------------------
+    var LOOKUP_CELL = 0.0006;   // degrees, ~65 m; queries are a ~25 m radius
+
+    function attachLookupGrid(index) {
+        const cells = new Map();
+        const longWays = [];
+        for (let i = 0; i < index.length; i++) {
+            const coords = index[i].coords;
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (let c = 0; c < coords.length; c++) {
+                const x = coords[c][0], y = coords[c][1];
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+            if (!isFinite(minX) || !isFinite(minY)) continue;
+            const x0 = Math.floor(minX / LOOKUP_CELL);
+            const x1 = Math.floor(maxX / LOOKUP_CELL);
+            const y0 = Math.floor(minY / LOOKUP_CELL);
+            const y1 = Math.floor(maxY / LOOKUP_CELL);
+            // A way spanning more than 256 cells (a motorway across the whole
+            // extract) is always a candidate; there are only a few of those.
+            if ((x1 - x0 + 1) * (y1 - y0 + 1) > 256) { longWays.push(i); continue; }
+            for (let gx = x0; gx <= x1; gx++) {
+                for (let gy = y0; gy <= y1; gy++) {
+                    const key = gx + ':' + gy;
+                    let bucket = cells.get(key);
+                    if (!bucket) { bucket = []; cells.set(key, bucket); }
+                    bucket.push(i);
+                }
+            }
+        }
+        Object.defineProperty(index, '_lookup', { value: { cells: cells, long: longWays } });
+    }
+
+    /**
+     * Ways whose bounding box touches the cells around `pointLonLat` within
+     * `radius` metres.
+     *
+     * bearingFor used to walk every way in the layer for every point, which is
+     * O(points x ways x segments). On an extract with a few thousand streets
+     * and a few thousand POIs that is hundreds of millions of distance calls,
+     * and it is what made loading a big overlay crawl. Only nearby ways can be
+     * within the radius, so the grid narrows the search to a handful.
+     */
+    function nearbyWays(index, pointLonLat, radius) {
+        const lookup = index._lookup;
+        if (!lookup) return index;
+        const lat = pointLonLat[1];
+        const dLat = radius / 111320;
+        const cos = Math.abs(Math.cos(lat * Math.PI / 180));
+        const dLon = radius / (111320 * Math.max(0.05, cos));
+        const x0 = Math.floor((pointLonLat[0] - dLon) / LOOKUP_CELL);
+        const x1 = Math.floor((pointLonLat[0] + dLon) / LOOKUP_CELL);
+        const y0 = Math.floor((lat - dLat) / LOOKUP_CELL);
+        const y1 = Math.floor((lat + dLat) / LOOKUP_CELL);
+        const picked = new Set();
+        for (let gx = x0; gx <= x1; gx++) {
+            for (let gy = y0; gy <= y1; gy++) {
+                const bucket = lookup.cells.get(gx + ':' + gy);
+                if (!bucket) continue;
+                for (let b = 0; b < bucket.length; b++) picked.add(bucket[b]);
+            }
+        }
+        for (let l = 0; l < lookup.long.length; l++) picked.add(lookup.long[l]);
+        if (!picked.size) return [];
+        // Restore index order so equal-distance ties resolve exactly as before.
+        const ids = Array.from(picked).sort((a, b) => a - b);
+        const ways = new Array(ids.length);
+        for (let k = 0; k < ids.length; k++) ways[k] = index[ids[k]];
+        return ways;
     }
 
     function getIndex(allFeatures, tolerance) {
@@ -484,10 +569,14 @@
         const index = getIndex(allFeatures, 3);
         if (!index.length) return null;
 
+        // Only ways near the model can win, so never scan the whole layer.
+        const candidatesPool = nearbyWays(index, pointLonLat, radius);
+        if (!candidatesPool.length) return null;
+
         // One entry per distinct street; distance is the minimum over all of
         // that street's ways, never the representative's alone.
         const byStreet = new Map();
-        for (const way of index) {
+        for (const way of candidatesPool) {
             if (!wayMatchesClass(way.tags, opts.against || 'street')) continue;
             let best = null;
             for (let i = 0; i < way.coords.length - 1; i++) {

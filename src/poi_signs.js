@@ -31,6 +31,13 @@
  * the row further down the file wins. Unreadable files are ignored, so the
  * global rows keep applying and nothing breaks without a geojson.
  *
+ * `taginfo_simple_ref.csv` (columns key,value,ref,colour,colour_tx,
+ * colour_bg,geojson) paints the ref line of a sign as a plate in the road's
+ * own colours, e.g. `highway,tertiary,C-246a,#F5D327,#000000,#F5D327,` for
+ * black on yellow. A sign whose tag and ref have no row keeps the plain
+ * white line, and the geojson column scopes a row exactly like it does in
+ * the emoji table.
+ *
  * Everything visual is configurable at runtime:
  *
  *   window.poiSigns.config.colors.amenity = '#ff0000';
@@ -199,7 +206,37 @@
         showTag: true,
         showDescription: true,
         heightMeters: 4.4,          // plaque bottom above the ground
-        displayWidthPx: 300,        // billboard width on screen
+        // --- Sign layout (every value is in on-screen pixels) ---------------
+        // Width of the plaque, and of its billboard. Narrower signs wrap the
+        // text over more lines instead of shrinking the letters.
+        displayWidthPx: 300,
+        signHeightPx: 0,         // 0 = as tall as the content needs, >0 = fixed
+        paddingPx: 11,           // inner margin of the plaque
+        gapPx: 8,                // between the emoji box and the text column
+        emojiWidthPx: 42,        // emoji glyph / image box
+        emojiHeightPx: 42,
+        textWidthPx: 0,          // 0 = all the room left inside the sign
+        textHeightPx: 0,         // 0 = as tall as the text lines
+        textSizePx: 17,          // name line; raise it if letters are hard to read
+        refSizePx: 0,            // 0 = 13/17 of textSizePx
+        tagSizePx: 0,            // 0 = 10/17 of textSizePx
+        descriptionSizePx: 0,    // 0 = 10/17 of textSizePx
+        lineSpacingPx: 3,        // extra leading between wrapped lines
+        radiusPx: 9,             // plaque corner radius
+        borderWidthPx: 2,        // dark outline, 0 to drop it
+        textAlign: 'left',       // 'left' | 'center' | 'right' in the text column
+        textVerticalAlign: 'top',// 'top' | 'center' | 'bottom' inside textHeightPx
+        // One font family per kind of line, plus its weight.
+        fonts: {
+            name: 'Arial, sans-serif',
+            ref: 'Arial, sans-serif',
+            tag: '"Courier New", monospace',
+            description: 'Arial, sans-serif'
+        },
+        fontWeights: {
+            name: 'bold', ref: 'bold', tag: 'normal', description: 'normal'
+        },
+        emojiFont: '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", Arial, sans-serif',
         // Nudge the sign towards the viewer in eye space so a sign mounted on
         // the wall of its own building is not swallowed by that wall's depth.
         // It stays depth-tested, so other buildings in front still hide it.
@@ -226,10 +263,16 @@
             Object.assign(config.emoji, user.emoji);
             Object.assign(userEmoji, user.emoji);
         }
-        ['showTag', 'showDescription', 'heightMeters', 'displayWidthPx',
-            'depthOffsetMeters', 'maxDescriptionChars', 'maxDescriptionLines'].forEach(function (key) {
+        ['showTag', 'showDescription', 'heightMeters', 'displayWidthPx', 'depthOffsetMeters',
+            'maxDescriptionChars', 'maxDescriptionLines',
+            'signHeightPx', 'paddingPx', 'gapPx', 'emojiWidthPx', 'emojiHeightPx',
+            'textWidthPx', 'textHeightPx', 'textSizePx', 'refSizePx', 'tagSizePx',
+            'descriptionSizePx', 'lineSpacingPx', 'radiusPx', 'borderWidthPx',
+            'textAlign', 'textVerticalAlign', 'emojiFont'].forEach(function (key) {
                 if (user[key] !== undefined) config[key] = user[key];
             });
+        if (user.fonts) Object.assign(config.fonts, user.fonts);
+        if (user.fontWeights) Object.assign(config.fontWeights, user.fontWeights);
     })();
 
     // ---------------------------------------------------------------------
@@ -498,7 +541,7 @@
             entry.status = 'error';
             entry.image = null;
         }
-        imageCache.clear();
+        clearImageCache();
     }
 
     let emojiRefreshTimer = null;
@@ -506,7 +549,7 @@
         if (emojiRefreshTimer) return;
         emojiRefreshTimer = setTimeout(function () {
             emojiRefreshTimer = null;
-            imageCache.clear();
+            clearImageCache();
             refreshAll();
         }, 250);
     }
@@ -588,6 +631,155 @@
             if (results.some(Boolean)) scheduleEmojiRefresh();
             return results;
         });
+    }
+
+    // ---------------------------------------------------------------------
+    // Ref colours from taginfo_simple_ref.csv
+    //
+    // Columns: key,value,ref,colour,colour_tx,colour_bg,geojson. A row paints
+    // the `ref` line of a sign as a small plate in the road's own colours, so
+    // `highway,tertiary,C-246a,#F5D327,#000000,#F5D327,` draws `ref C-246a`
+    // black on yellow, but only on tertiary roads. A sign whose tag and ref
+    // have no row keeps the plain white line.
+    //
+    // `value` and `ref` accept semicolon lists (`C-246a;C-246b`), an empty
+    // `value` matches every value of the key, and an empty `key` matches any
+    // tag. The geojson column scopes a row like the emoji table does, and a
+    // row further down the file wins when two rows match.
+    // ---------------------------------------------------------------------
+    let refColours = null;         // Map('tag|REF' -> {colour, tx, bg}), tag '*' = any
+    let refColoursByZone = null;   // Map(geojson -> Map('tag|REF' -> colours))
+    let refTablePromise = null;
+
+    /** Comparison key for refs: case, extra spaces and the like ignored. */
+    function normalizeRef(text) {
+        return String(text === undefined || text === null ? '' : text)
+            .replace(/\s+/g, ' ').trim().toUpperCase();
+    }
+
+    /** A CSS colour from the CSV, or '' when the cell is not one. */
+    function csvColour(text) {
+        const value = String(text === undefined || text === null ? '' : text).trim();
+        if (!value) return '';
+        if (/^#[0-9a-f]{3,8}$/i.test(value)) return value;
+        if (/^(rgb|hsl)a?\(/i.test(value)) return value;
+        if (/^[a-z]+$/i.test(value)) return value;
+        return '';
+    }
+
+    function parseRefTable(text) {
+        const table = new Map();
+        const byZone = new Map();
+        const zones = new Set();
+        const lines = text.split(/\r?\n/);
+        for (let i = 1; i < lines.length; i++) {
+            const line = lines[i];
+            if (!line) continue;
+            const values = parseCsvLine(line);
+            if (values.length < 3) continue;
+            const key = values[0].trim();
+            const value = values[1].trim();
+            const row = {
+                colour: csvColour(values[3]),
+                tx: csvColour(values[4]),
+                bg: csvColour(values[5])
+            };
+            if (!row.colour && !row.tx && !row.bg) continue;
+            const zone = String(values[6] || '').trim();
+            // Tags this row applies to: 'key=value' (value can be a list),
+            // 'key=*' for every value of the key, or '*' for any tag.
+            const tagIds = key
+                ? (value
+                    ? value.split(';').map(function (item) {
+                        const clean = item.trim();
+                        return clean ? `${key}=${clean}` : '';
+                    }).filter(Boolean)
+                    : [`${key}=*`])
+                : ['*'];
+            values[2].split(';').forEach(function (refValue) {
+                const ref = normalizeRef(refValue);
+                if (!ref) return;
+                tagIds.forEach(function (tagId) {
+                    const id = `${tagId}|${ref}`;
+                    if (!zone) { table.set(id, row); return; }
+                    if (!byZone.has(zone)) byZone.set(zone, new Map());
+                    byZone.get(zone).set(id, row);
+                    zones.add(zone);
+                });
+            });
+        }
+        refColoursByZone = byZone;
+        return { table: table, zones: Array.from(zones) };
+    }
+
+    function loadRefTable() {
+        if (refTablePromise) return refTablePromise;
+        refTablePromise = fetch('taginfo_simple_ref.csv')
+            .then(function (response) {
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                return response.text();
+            })
+            .then(function (text) {
+                const parsed = parseRefTable(text);
+                refColours = parsed.table;
+                // The zone files decide whether a row applies: read them now.
+                return Promise.all(parsed.zones.map(loadEmojiZone)).then(function (loaded) {
+                    if (loaded.some(Boolean)) scheduleEmojiRefresh();
+                });
+            })
+            .catch(function (error) {
+                // No table (or a broken one): every sign keeps the default
+                // white ref line.
+                console.warn('🏷️ POI signs: could not load taginfo_simple_ref.csv', error);
+                if (!refColours) refColours = new Map();
+                if (!refColoursByZone) refColoursByZone = new Map();
+            });
+        return refTablePromise;
+    }
+
+    /**
+     * Colours of a ref from taginfo_simple_ref.csv, zone rows first.
+     * @param {string} ref the feature's ref tag
+     * @param {string} tag its category tag, as 'key=value'
+     * @param {object} feature feature the sign belongs to (for the zones)
+     * @returns {{colour:string, tx:string, bg:string}|null} null when no row
+     */
+    function refColoursFor(ref, tag, feature) {
+        const wanted = normalizeRef(ref);
+        if (!wanted || !refColours) return null;
+        // Most specific row first: this tag and ref, then the key alone, then
+        // a row that is not limited to a tag at all.
+        const tagKey = String(tag || '').split('=')[0];
+        const ids = [];
+        if (tag) ids.push(`${tag}|${wanted}`);
+        if (tagKey) ids.push(`${tagKey}=*|${wanted}`);
+        ids.push(`*|${wanted}`);
+
+        const pick = function (rows) {
+            for (let i = 0; i < ids.length; i++) {
+                if (rows.has(ids[i])) return rows.get(ids[i]);
+            }
+            return null;
+        };
+
+        if (refColoursByZone && refColoursByZone.size) {
+            const point = featureLonLat(feature);
+            if (point) {
+                let found = null;
+                refColoursByZone.forEach(function (rows, zone) {
+                    const geometries = zoneGeometries.get(zone);
+                    if (!geometries) return;
+                    const inside = geometries.some(function (geometry) {
+                        return geometry.intersectsCoordinate(point);
+                    });
+                    if (!inside) return;
+                    const row = pick(rows);
+                    if (row) found = row;
+                });
+                if (found) return found;
+            }
+        }
+        return pick(refColours);
     }
 
     /** Point of a feature in lon/lat, the projection zone files are read in. */
@@ -672,7 +864,7 @@
         const lang = language || getLanguage();
         if (requestedLanguage === lang && definitionsByLanguage.has(lang)) return Promise.resolve();
         requestedLanguage = lang;
-        const jobs = [loadDefinitions(lang), loadEmojiTable()];
+        const jobs = [loadDefinitions(lang), loadEmojiTable(), loadRefTable()];
         if (lang !== 'en') jobs.push(loadDefinitions('en'));
         return Promise.all(jobs).then(function () { refreshAll(); });
     }
@@ -782,6 +974,7 @@
     /**
      * Describe a feature as a sign, or return null when it is not a POI.
      * @returns {{key:string,value:string,tag:string,name:string,ref:string,
+     *            refColour:{colour:string,tx:string,bg:string}|null,
      *            emoji:string, emojiImage:Image|null, color:string,
      *            description:string, language:string}|null}
      */
@@ -806,6 +999,10 @@
         if (!name) return null;
 
         const tag = `${category.key}=${category.value}`;
+        // Road colours of this tag and ref (taginfo_simple_ref.csv), or null
+        // to keep the default white ref line.
+        const refColour = refColoursFor(ref, tag, feature);
+
         let description = cleanText(lookupDescription(tag, language));
         if (description === tag) description = '';
         if (description.length > config.maxDescriptionChars) {
@@ -847,6 +1044,7 @@
             tag: tag,
             name: name,
             ref: ref,
+            refColour: refColour,
             emoji: emoji,
             emojiImage: emojiImage,
             color: config.colors[category.key] || config.colors.default,
@@ -860,6 +1058,53 @@
     // ---------------------------------------------------------------------
     const imageCache = new Map();
     const IMAGE_CACHE_LIMIT = 1200;
+
+    // Every cached sign is a base64 PNG data URL, i.e. real bytes in the JS
+    // heap, and a big city can reference thousands of distinct signs. The
+    // central budget manager keeps the count and byte cost, and evicts the
+    // least recently drawn signs when either limit is passed.
+    const imageBudget = window.resourceBudget && window.resourceBudget.account
+        ? window.resourceBudget.account('signImages', {
+            label: 'POI sign images',
+            unit: 'images',
+            budgetCount: IMAGE_CACHE_LIMIT,
+            budgetBytes: 48 * 1024 * 1024,
+            priority: 60,          // cheap to rebuild: trimmed early under pressure
+            evict: evictSignImages
+        })
+        : null;
+
+    /** Drop the oldest sign images until the requested amount is freed. */
+    function evictSignImages(needBytes, needCount) {
+        const wantBytes = Math.max(0, Number(needBytes) || 0);
+        const wantCount = Math.max(0, Number(needCount) || 0);
+        let freed = 0;
+        let removed = 0;
+        for (const key of imageCache.keys()) {
+            if (removed >= wantCount && freed >= wantBytes) break;
+            const entry = imageCache.get(key);
+            imageCache.delete(key);
+            if (imageBudget) imageBudget.remove(key);
+            freed += (entry && entry.bytes) || 0;
+            removed++;
+        }
+        return freed;
+    }
+
+    function clearImageCache() {
+        imageCache.clear();
+        if (imageBudget) imageBudget.clear();
+    }
+
+    // Layout is written in on-screen pixels; the canvas is painted this many
+    // times larger so the text stays sharp when Cesium scales the billboard
+    // down to displayWidthPx.
+    const RENDER_SCALE = 3;
+
+    /** A config number, or `fallback` when it is missing/not a finite number. */
+    function num(value, fallback) {
+        return typeof value === 'number' && isFinite(value) ? value : fallback;
+    }
 
     function wrapLines(ctx, text, maxWidth, maxLines) {
         const words = String(text).split(/\s+/).filter(Boolean);
@@ -899,24 +1144,26 @@
     }
 
     /**
-     * Paint an emoji image inside a square box, keeping its aspect ratio.
+     * Paint an emoji image inside a box, keeping its aspect ratio.
+     * All arguments are in canvas pixels.
      * @param {CanvasRenderingContext2D} ctx
      * @param {HTMLImageElement} image
      * @param {number} x left edge of the box
      * @param {number} y top edge of the box
-     * @param {number} size box edge, the same size an emoji glyph gets
+     * @param {number} boxWidth
+     * @param {number} boxHeight
      */
-    function drawEmojiImage(ctx, image, x, y, size) {
+    function drawEmojiImage(ctx, image, x, y, boxWidth, boxHeight) {
         const imageWidth = image.naturalWidth || image.width;
         const imageHeight = image.naturalHeight || image.height;
         if (!imageWidth || !imageHeight) return;
-        const scale = Math.min(size / imageWidth, size / imageHeight);
+        const scale = Math.min(boxWidth / imageWidth, boxHeight / imageHeight);
         const drawWidth = imageWidth * scale;
         const drawHeight = imageHeight * scale;
         ctx.drawImage(
             image,
-            x + (size - drawWidth) / 2,
-            y + (size - drawHeight) / 2,
+            x + (boxWidth - drawWidth) / 2,
+            y + (boxHeight - drawHeight) / 2,
             drawWidth,
             drawHeight);
     }
@@ -927,116 +1174,225 @@
      */
     function buildImage(info) {
         if (!info) return null;
+        const layout = {
+            displayWidthPx: config.displayWidthPx,
+            signHeightPx: config.signHeightPx,
+            paddingPx: config.paddingPx,
+            gapPx: config.gapPx,
+            emojiWidthPx: config.emojiWidthPx,
+            emojiHeightPx: config.emojiHeightPx,
+            textWidthPx: config.textWidthPx,
+            textHeightPx: config.textHeightPx,
+            textSizePx: config.textSizePx,
+            refSizePx: config.refSizePx,
+            tagSizePx: config.tagSizePx,
+            descriptionSizePx: config.descriptionSizePx,
+            lineSpacingPx: config.lineSpacingPx,
+            radiusPx: config.radiusPx,
+            borderWidthPx: config.borderWidthPx,
+            textAlign: config.textAlign,
+            textVerticalAlign: config.textVerticalAlign,
+            fonts: config.fonts,
+            fontWeights: config.fontWeights,
+            emojiFont: config.emojiFont
+        };
         const cacheKey = [
             info.color, info.emoji, info.emojiImage ? `img:${info.emojiImage.src}` : '',
             info.name, info.ref, info.tag, info.description,
-            info.language, config.showTag, config.showDescription
+            info.refColour ? `${info.refColour.bg}|${info.refColour.tx}|${info.refColour.colour}` : '',
+            info.language, config.showTag, config.showDescription,
+            JSON.stringify(layout)
         ].join('|');
-        if (imageCache.has(cacheKey)) return imageCache.get(cacheKey);
+        if (imageCache.has(cacheKey)) {
+            // Re-insert so the Map's insertion order stays recency order: the
+            // budget manager evicts from the front, which is only LRU if a hit
+            // moves the key to the back.
+            const hit = imageCache.get(cacheKey);
+            imageCache.delete(cacheKey);
+            imageCache.set(cacheKey, hit);
+            if (imageBudget) imageBudget.touch(cacheKey);
+            return hit;
+        }
 
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
         if (!ctx) return null;
 
-        const pad = 26;
-        const emojiSize = 100;  // emoji glyphs and images share this box
-        const nameSize = 40;
-        const refSize = 30;
-        const tagSize = 24;
-        const descSize = 22;
-        const descLineHeight = 28;
-        const textX = pad + emojiSize + 18;
-        const width = 720;
-        const textWidth = width - textX - pad;
+        // Every size below is an on-screen pixel; S turns it into canvas pixels.
+        const S = RENDER_SCALE;
+        const signWidth = Math.max(80, num(config.displayWidthPx, 300));
+        const fixedHeight = num(config.signHeightPx, 0);
+        const pad = Math.max(0, num(config.paddingPx, 11));
+        const gap = Math.max(0, num(config.gapPx, 8));
+        const radius = Math.max(0, num(config.radiusPx, 9));
+        const borderWidth = Math.max(0, num(config.borderWidthPx, 2));
+        const nameSize = Math.max(4, num(config.textSizePx, 17));
+        const refSize = num(config.refSizePx, 0) || Math.round(nameSize * 13 / 17);
+        const tagSize = num(config.tagSizePx, 0) || Math.round(nameSize * 10 / 17);
+        const descSize = num(config.descriptionSizePx, 0) || Math.round(nameSize * 10 / 17);
+        const lineSpacing = num(config.lineSpacingPx, 3);
+        const descLineHeight = Math.round(descSize * 1.3);
+
+        const fonts = config.fonts || {};
+        const weights = config.fontWeights || {};
+        function fontOf(kind, size) {
+            return `${weights[kind] || 'normal'} ${size * S}px ${fonts[kind] || 'Arial, sans-serif'}`;
+        }
+
+        const emojiWidth = Math.max(0, num(config.emojiWidthPx, 42));
+        const emojiHeight = Math.max(0, num(config.emojiHeightPx, emojiWidth));
+        const emojiBoxWidth = Math.min(emojiWidth, Math.max(0, signWidth - pad * 2));
+        const textX = pad + emojiBoxWidth + gap;
+        const configuredTextWidth = num(config.textWidthPx, 0);
+        const textWidth = configuredTextWidth > 0
+            ? configuredTextWidth
+            : Math.max(24, signWidth - textX - pad);
 
         // Name (max 2 lines) and description lines decide the height.
         let nameLines = [];
         if (info.name) {
-            ctx.font = `bold ${nameSize}px Arial, sans-serif`;
-            nameLines = wrapLines(ctx, info.name, textWidth, 2);
+            ctx.font = fontOf('name', nameSize);
+            nameLines = wrapLines(ctx, info.name, textWidth * S, 2);
         }
         let descLines = [];
         if (config.showDescription && info.description) {
-            ctx.font = `${descSize}px Arial, sans-serif`;
-            descLines = wrapLines(ctx, info.description, textWidth, config.maxDescriptionLines || 3);
+            ctx.font = fontOf('description', descSize);
+            descLines = wrapLines(ctx, info.description, textWidth * S, config.maxDescriptionLines || 3);
         }
 
         const tagLine = config.showTag ? info.tag : '';
         // Ref of a road/path, only when the name already showed it differently.
         const refLine = info.ref && info.ref !== info.name ? `ref ${info.ref}` : '';
-        const textHeight =
-            nameLines.length * (nameSize + 6) +
-            (refLine ? refSize + 4 : 0) +
-            (tagLine ? tagSize + 8 : 0) +
+        const nameLineHeight = nameSize + lineSpacing;
+        const refLineHeight = refSize + (info.refColour ? 8 : 4);
+        const tagLineHeight = tagSize + 6;
+        const textBlockHeight =
+            nameLines.length * nameLineHeight +
+            (refLine ? refLineHeight : 0) +
+            (tagLine ? tagLineHeight : 0) +
             descLines.length * descLineHeight;
-        const contentHeight = Math.max(emojiSize, textHeight);
-        const height = Math.max(112, pad * 2 + contentHeight);
 
-        canvas.width = width;
-        canvas.height = height;
+        const textBoxHeight = Math.max(textBlockHeight, num(config.textHeightPx, 0));
+        const contentHeight = Math.max(emojiHeight, textBoxHeight);
+        const signHeight = fixedHeight > 0
+            ? Math.max(1, Math.round(fixedHeight))
+            : Math.max(48, Math.round(pad * 2 + contentHeight));
+        const contentTop = fixedHeight > 0 ? (signHeight - contentHeight) / 2 : pad;
+        const vAlign = config.textVerticalAlign === 'center' ? 0.5
+            : config.textVerticalAlign === 'bottom' ? 1 : 0;
+        const textTop = contentTop + (textBoxHeight - textBlockHeight) * vAlign;
+
+        const canvasWidth = Math.round(signWidth * S);
+        const canvasHeight = Math.round(signHeight * S);
+        const width = canvasWidth;
+        const height = canvasHeight;
+        canvas.width = canvasWidth;
+        canvas.height = canvasHeight;
 
         // Background
         ctx.fillStyle = info.color;
-        roundRect(ctx, 0, 0, width, height, 22);
+        roundRect(ctx, 0, 0, width, height, radius * S);
         ctx.fill();
         // Subtle darker edge so a sign stays readable against light terrain.
-        ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-        ctx.lineWidth = 4;
-        roundRect(ctx, 2, 2, width - 4, height - 4, 20);
-        ctx.stroke();
-
-        // Emoji (or an image in the same box), vertically centred with the
-        // text block
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'alphabetic';
-        const textTop = pad;
-        const emojiBlockHeight = Math.max(emojiSize, textHeight);
-        if (info.emojiImage) {
-            drawEmojiImage(ctx, info.emojiImage, pad, textTop + (emojiBlockHeight - emojiSize) / 2, emojiSize);
-        } else {
-            ctx.font = `${emojiSize}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", Arial, sans-serif`;
-            ctx.fillStyle = '#ffffff';
-            const emojiOffsetY = emojiBlockHeight / 2 + emojiSize * 0.35;
-            ctx.fillText(info.emoji, pad, textTop + emojiOffsetY);
+        if (borderWidth > 0) {
+            const inset = borderWidth * S / 2;
+            ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+            ctx.lineWidth = borderWidth * S;
+            roundRect(ctx, inset, inset, width - inset * 2, height - inset * 2,
+                Math.max(0, (radius - borderWidth / 2) * S));
+            ctx.stroke();
         }
 
+        // Emoji (or an image in the same box), vertically centred with the
+        // content
+        const emojiY = contentTop + (contentHeight - emojiHeight) / 2;
+        if (info.emojiImage) {
+            drawEmojiImage(ctx, info.emojiImage, pad * S, emojiY * S,
+                emojiBoxWidth * S, emojiHeight * S);
+        } else if (info.emoji) {
+            const emojiFont = config.emojiFont ||
+                '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", Arial, sans-serif';
+            ctx.font = `${emojiHeight * S}px ${emojiFont}`;
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(info.emoji, (pad + emojiBoxWidth / 2) * S,
+                (emojiY + emojiHeight / 2) * S);
+        }
+
+        // Text column, positioned by textAlign / textVerticalAlign
+        const textAlign = config.textAlign === 'center' || config.textAlign === 'right'
+            ? config.textAlign : 'left';
+        const textAnchorX = (textAlign === 'center' ? textX + textWidth / 2
+            : textAlign === 'right' ? textX + textWidth : textX) * S;
         let y = textTop;
-        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = textAlign;
         ctx.textBaseline = 'top';
+        ctx.fillStyle = '#ffffff';
 
         // Name
         if (nameLines.length) {
-            ctx.font = `bold ${nameSize}px Arial, sans-serif`;
+            ctx.font = fontOf('name', nameSize);
             nameLines.forEach(function (line) {
-                ctx.fillText(line, textX, y);
-                y += nameSize + 6;
+                ctx.fillText(line, textAnchorX, y * S);
+                y += nameLineHeight;
             });
         }
 
-        // Ref (N-II, C-31, ...), above the tag line
+        // Ref (N-II, C-31, ...), above the tag line. A taginfo_simple_ref.csv
+        // row paints the ref value as a plate in the road's own colours; the
+        // word "ref" before it keeps the sign's normal white text.
         if (refLine) {
-            ctx.font = `bold ${refSize}px Arial, sans-serif`;
-            ctx.fillStyle = 'rgba(255,255,255,0.95)';
-            ctx.fillText(refLine, textX, y + 2);
-            y += refSize + 4;
+            ctx.font = fontOf('ref', refSize);
+            const refColour = info.refColour;
+            if (refColour) {
+                const prefix = 'ref ';
+                const prefixWidth = ctx.measureText(prefix).width / S;
+                const badgeWidth = ctx.measureText(info.ref).width / S + 6;
+                const unitWidth = prefixWidth + badgeWidth;
+                const unitX = textAlign === 'center'
+                    ? textX + (textWidth - unitWidth) / 2
+                    : textAlign === 'right' ? textX + textWidth - unitWidth : textX;
+                const badgeX = unitX + prefixWidth;
+                const badgeHeight = refSize + 4;
+                ctx.textAlign = 'left';
+                ctx.fillStyle = 'rgba(255,255,255,0.95)';
+                ctx.fillText(prefix, unitX * S, (y + 2) * S);
+                ctx.fillStyle = refColour.bg || refColour.colour || '#ffffff';
+                roundRect(ctx, badgeX * S, y * S, badgeWidth * S, badgeHeight * S, 2.5 * S);
+                ctx.fill();
+                if (refColour.colour) {
+                    ctx.strokeStyle = refColour.colour;
+                    ctx.lineWidth = S;
+                    roundRect(ctx, badgeX * S, y * S, badgeWidth * S, badgeHeight * S, 2.5 * S);
+                    ctx.stroke();
+                }
+                ctx.fillStyle = refColour.tx || '#000000';
+                ctx.fillText(info.ref, (badgeX + 3) * S, (y + 2) * S);
+                ctx.textAlign = textAlign;
+            } else {
+                ctx.fillStyle = 'rgba(255,255,255,0.95)';
+                ctx.fillText(refLine, textAnchorX, (y + 1) * S);
+            }
+            y += refLineHeight;
             ctx.fillStyle = '#ffffff';
         }
 
         // Tag (key=value)
         if (tagLine) {
-            ctx.font = `${tagSize}px "Courier New", monospace`;
+            ctx.font = fontOf('tag', tagSize);
             ctx.fillStyle = 'rgba(255,255,255,0.92)';
-            ctx.fillText(tagLine, textX, y + 2);
-            y += tagSize + 8;
+            ctx.fillText(tagLine, textAnchorX, (y + 1) * S);
+            y += tagLineHeight;
             ctx.fillStyle = '#ffffff';
         }
 
         // Description from the current language CSV
         if (descLines.length) {
-            ctx.font = `${descSize}px Arial, sans-serif`;
+            ctx.font = fontOf('description', descSize);
             ctx.fillStyle = 'rgba(255,255,255,0.9)';
             descLines.forEach(function (line) {
-                ctx.fillText(line, textX, y);
+                ctx.fillText(line, textAnchorX, y * S);
                 y += descLineHeight;
             });
         }
@@ -1058,10 +1414,15 @@
         const result = {
             dataUrl: dataUrl,
             width: width,
-            height: height
+            height: height,
+            // Base64 is 4 bytes per 3 decoded bytes; this is what the string
+            // actually costs the heap, which is what the budget is about.
+            bytes: Math.round(Math.max(0, dataUrl.length - dataUrl.indexOf(',') - 1) * 0.75)
         };
         imageCache.set(cacheKey, result);
-        if (imageCache.size > IMAGE_CACHE_LIMIT) {
+        if (imageBudget) {
+            imageBudget.set(cacheKey, result.bytes);
+        } else if (imageCache.size > IMAGE_CACHE_LIMIT) {
             const oldest = imageCache.keys().next();
             if (!oldest.done) imageCache.delete(oldest.value);
         }
@@ -1082,7 +1443,7 @@
         /** Rebuild every sign already in the scene (used by model_renderer). */
         refresh: function () { refreshAll(); },
         /** Trigger the renderer-side refresh after changing config by hand. */
-        invalidateCache: function () { imageCache.clear(); refreshAll(); }
+        invalidateCache: function () { clearImageCache(); refreshAll(); }
     };
 
     window.addEventListener('languageChanged', function (event) {

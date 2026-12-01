@@ -725,6 +725,20 @@
         return above * LEVEL_HEIGHT;
     }
 
+    /**
+     * Metres above ground of `level` at a lon/lat point, following the
+     * building it falls in (min_level conventions included), or the plain
+     * floor height when no building is registered yet, so a caller can always
+     * add the result to a ground height.
+     */
+    function levelBaseFor(lonLat, level) {
+        var number = levelNumber(level);
+        if (!lonLat || !isFinite(number)) return 0;
+        var building = findBuildingFor([[lonLat[0], lonLat[1]]]);
+        var base = levelBaseMeters(building, number, null);
+        return isFinite(base) ? base : 0;
+    }
+
     /** Mean DEM height of a sampled ring (extrudedHeight is ABSOLUTE in Cesium
      *  when perPositionHeight is true, so tops must include the ground level). */
     function meanGround(groundHeights) {
@@ -1519,6 +1533,7 @@
         processFeatureList: processFeatureList,
         processLayer: processLayer,
         parseLevelList: parseLevelList,
+        levelBaseFor: levelBaseFor,
         getAvailableLevels: getAvailableLevels,
         refreshLevelSelector: refreshLevelSelector,
         setActiveLevel: setActiveLevel,

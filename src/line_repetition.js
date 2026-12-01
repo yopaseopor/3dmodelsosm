@@ -63,6 +63,7 @@
         { tags: ['highway=footway'], model: 'w_highway_footway.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, -Math.PI / 4, 0] } },
         { tags: ['footway=sidewalk'], model: 'w_highway_footway.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, -Math.PI / 4, 0] } },
         { tags: ['highway=residential'], model: 'w_highway_residential.gltf', config: { scale: 3.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+		{ tags: ['highway=steps', 'conveying'], model: 'w_highway_steps_conveying.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['highway=steps'], model: 'w_highway_steps.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['highway=motorway'], model: 'w_highway_residential.gltf', config: { scale: 6.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['highway=motorway_link'], model: 'w_highway_residential.gltf', config: { scale: 6.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
@@ -84,6 +85,7 @@
         default: { interval: 0.5, sideOffset: 0, maxModels: 500 },
         highway: {
             default: { interval: 0.50, sideOffset: 0, maxModels: 10000 },
+			steps: { interval: 0.22, sideOffset: 0, maxModels: 10000 },
             residential: { interval: 0.50, sideOffset: 0, maxModels: 1500 },
             footway: { interval: 0.30, sideOffset: 0, maxModels: 1000 },
             service: { interval: 0.50, sideOffset: 0, maxModels: 800 },
@@ -390,6 +392,44 @@
         return ring;
     }
 
+    /**
+     * Metres above the ground of `level` at a lon/lat, using the indoor model
+     * when it is available (buildings register their min_level there) and the
+     * plain floor height otherwise — the same fallback src/indoor.js uses, so
+     * a staircase is placed at the height of the floors it connects even when
+     * its building was not registered yet.
+     */
+    function levelBaseAt(lonLat, level) {
+        if (window.indoor && typeof window.indoor.levelBaseFor === 'function') {
+            try {
+                const base = window.indoor.levelBaseFor(lonLat, level);
+                if (Number.isFinite(base)) return base;
+            } catch (e) { /* indoors not ready */ }
+        }
+        return level * 3;
+    }
+
+    /**
+     * The two floors a staircase connects, when it connects a pair of
+     * contiguous ones (level=0;1, level=-1;0, level=2;3…).
+     *
+     * `null` for anything else: a stairs way with no level, a single level (a
+     * decorative stair inside one storey stays flat), or a jump of more than
+     * one floor, which no single flight describes.
+     */
+    function stairsLevelSpan(tags) {
+        if (!tags || String(tags.highway) !== 'steps') return null;
+        const levels = window.indoor && window.indoor.parseLevelList
+            ? window.indoor.parseLevelList(tags.level)
+            : null;
+        if (!levels || levels.length !== 2) return null;
+        const from = levels[0];
+        const to = levels[1];
+        if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
+        if (Math.abs(to - from) !== 1) return null;
+        return { from: from, to: to };
+    }
+
     function generateLineRepetitions(coordinates, tags, maxModelsOverride) {
         const config = getLineConfig(tags);
         if (!Number.isFinite(config.interval) || config.interval <= 0) {
@@ -414,6 +454,13 @@
             ? config.maxModels
             : Math.min(config.maxModels, maxModelsOverride));
         let distanceToNext = 0;
+        // Metres walked along the whole way, so a flight of stairs can rise
+        // evenly from its first step to its last.
+        let travelled = 0;
+        let totalLength = 0;
+        for (let i = 0; i < coordinates.length - 1; i++) {
+            totalLength += calculateDistance(coordinates[i], coordinates[i + 1]);
+        }
 
         for (let i = 0; i < coordinates.length - 1 && repetitions.length < modelLimit; i++) {
             const start = coordinates[i];
@@ -442,14 +489,51 @@
                     }
                 }
 
-                repetitions.push({ position, bearing, config });
+                repetitions.push({
+                    position,
+                    bearing,
+                    config,
+                    distance: travelled + distanceToNext
+                });
                 distanceToNext += config.interval;
             }
 
+            travelled += segmentLength;
             distanceToNext -= segmentLength;
         }
 
+        applyStairsRamp(repetitions, tags, totalLength);
         return repetitions;
+    }
+
+    /**
+     * Make a flight of stairs climb from the floor it starts on to the one it
+     * ends on.
+     *
+     * A stairs way tagged level=0;1 connects two storeys, but each repeated
+     * step model was placed on the ground, so the flight looked flat and the
+     * upper level had no way up. Here every step gets a height offset along the
+     * way: 0 at the node on the lower floor, one floor height at the node on the
+     * upper one, linear in between. The offsets are relative to the DEM, exactly
+     * like the per-repetition offsets fences already use, so the renderer adds
+     * them to the ground under each step.
+     */
+    function applyStairsRamp(repetitions, tags, totalLength) {
+        const span = stairsLevelSpan(tags);
+        if (!span || !repetitions.length || !(totalLength > 0)) return;
+        const anchor = repetitions[Math.floor(repetitions.length / 2)].position;
+        const fromBase = levelBaseAt(anchor, span.from);
+        const toBase = levelBaseAt(anchor, span.to);
+        if (!Number.isFinite(fromBase) || !Number.isFinite(toBase)) return;
+        if (Math.abs(toBase - fromBase) < 0.05) return;
+        // Normalise over the placed steps, not over the whole way: the last
+        // model is half an interval short of the end node, and the flight has to
+        // land ON the upper floor, not just below it.
+        const flightLength = repetitions[repetitions.length - 1].distance || totalLength;
+        repetitions.forEach(repetition => {
+            const ratio = Math.max(0, Math.min(1, repetition.distance / flightLength));
+            repetition.heightOffset = fromBase + (toBase - fromBase) * ratio;
+        });
     }
 
     function applyLineRepetitions(feature, modelFilename, modelConfig, tags) {
@@ -567,9 +651,13 @@
                 position: repetition.position
             });
             feature.set(`${key}_position`, repetition.position);
-            const heightOffset = config.heightOffset !== undefined
-                ? config.heightOffset
-                : (modelConfig ? modelConfig.heightOffset || 0 : 0);
+            // A staircase ramp sets a per-step offset (applyStairsRamp); it
+            // wins over the flat offset the tag config would give.
+            const heightOffset = repetition.heightOffset !== undefined
+                ? repetition.heightOffset
+                : (config.heightOffset !== undefined
+                    ? config.heightOffset
+                    : (modelConfig ? modelConfig.heightOffset || 0 : 0));
             feature.set(`${key}_heightOffset`, heightOffset);
             feature.set(`${key}_rotation`, [
                 baseRotation[0],

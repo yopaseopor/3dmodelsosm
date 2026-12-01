@@ -196,20 +196,30 @@ function adjustConfigForDirection(config, tags, bearing) {
     const offset = adjustedConfig.rotation[1] || 0;
     adjustedConfig.rotation[1] = -baseBearing + offset;
     
-    // Check for orientation tag (degrees) first, then direction tag
+    // Check for orientation tag (degrees) first, then direction tag.
+    //
+    // The three logs that used to sit here were UNCONDITIONAL and this function
+    // runs once per mapped feature (twice over its config), so a city-sized
+    // GeoJSON overlay produced several thousand multi-argument console.log
+    // calls, each holding a live `tags` object. That is expensive while the
+    // DevTools console is open, blocks GC of those tag objects, and drowned
+    // every useful message. Resolved per call so ?debug can turn it back on.
+    const logDirection = !!(window.globalDebugConfig && window.globalDebugConfig.models &&
+        window.globalDebugConfig.models.logDirection);
+
     const orientation = tags['orientation'];
-    console.log(`🧭 adjustConfigForDirection: Processing orientation tag: "${orientation}" for tags:`, tags);
+    if (logDirection) console.log(`🧭 adjustConfigForDirection: Processing orientation tag: "${orientation}" for tags:`, tags);
     if (orientation && !isNaN(parseFloat(orientation))) {
         // Convert orientation from degrees to radians and apply to Y-axis (heading)
         // Orientation: 0° = north, 90° = east, 180° = south, 270° = west
         const orientationRadians = parseFloat(orientation) * Math.PI / 180;
         adjustedConfig.rotation[1] = -orientationRadians + offset; // Negative for correct orientation
-        console.log(`🧭 Applied orientation ${orientation}° (${orientationRadians.toFixed(3)} rad) to rotation[1]: ${adjustedConfig.rotation[1].toFixed(3)}`);
+        if (logDirection) console.log(`🧭 Applied orientation ${orientation}° (${orientationRadians.toFixed(3)} rad) to rotation[1]: ${adjustedConfig.rotation[1].toFixed(3)}`);
         return adjustedConfig;
     }
-    
+
     const direction = tags['direction'] || tags['traffic_signals:direction'];
-    console.log(`🧭 adjustConfigForDirection: Processing direction tag: "${direction}" for tags:`, tags);
+    if (logDirection) console.log(`🧭 adjustConfigForDirection: Processing direction tag: "${direction}" for tags:`, tags);
     
     // Check if direction is a numeric degree value (like "116", "168")
     if (direction && !isNaN(parseFloat(direction))) {
@@ -217,7 +227,7 @@ function adjustConfigForDirection(config, tags, bearing) {
         // Direction: 0° = north, 90° = east, 180° = south, 270° = west
         const directionRadians = parseFloat(direction) * Math.PI / 180;
         adjustedConfig.rotation[1] = -directionRadians + offset; // Negative for correct orientation
-        console.log(`🧭 Applied direction ${direction}° (${directionRadians.toFixed(3)} rad) to rotation[1]: ${adjustedConfig.rotation[1].toFixed(3)}`);
+        if (logDirection) console.log(`🧭 Applied direction ${direction}° (${directionRadians.toFixed(3)} rad) to rotation[1]: ${adjustedConfig.rotation[1].toFixed(3)}`);
         return adjustedConfig;
     }
     

@@ -1,39 +1,37 @@
 // ---------------------------------------------------------------------------
-// loading_progress.js — the panel shown while the 3D scene is being built
+// loading_progress.js — progress of the 3D scene build, reported in ONE panel
 // ---------------------------------------------------------------------------
 // Why this exists: entering 3D used to look like the browser had hung. The
 // model renderer used to build the entire scene inside one tick, so the tab
 // stopped painting while every glTF was fetched, decoded and uploaded, and
 // there was nothing on screen to say what was happening. The renderer now
-// streams the work across frames (see model_renderer pumpQueue) — this panel
-// is the other half of that change: it says how far along we are, how long is
-// left, and how much has actually come down the wire.
+// streams the work across frames (see model_renderer pumpQueue).
 //
-// It is deliberately a corner panel, not a full-screen blocker: the 2D map
-// underneath stays live and interactive while the 3D scene is assembled, so a
-// slow load never becomes an unusable page.
+// This module no longer draws a panel of its own.
+// ------------------------------------------------
+// It used to be a second floating box showing a percentage, an ETA, loaded
+// bytes and the JS heap — the same facts, from a different accounting, as the
+// "Memory & data" panel. Two boxes with two byte totals is worse than one, so
+// the numbers are now published into that panel (src/resource_budget.js) as a
+// "3D scene build" section: percentage, stage, elapsed/remaining and feature
+// counts, right above the cache accounts and the download breakdown.
 //
-// Progress is a blend of three independent things, because none of them alone
-// describes "is the 3D scene ready":
+// Progress is still a blend of three independent things, because none of them
+// alone describes "is the 3D scene ready":
 //   * placement  — features actually turned into primitives (the model queue)
 //   * terrain    — Cesium's own tile load progress for the DEM/imagery
-//   * bytes      — the Resource Timing API, i.e. what is really still in flight
+//   * bytes      — the Resource Timing API, counted by the panel itself
 //
 // window.loadingProgress is the public surface:
-//   begin(opts)  show the panel, start the timers
+//   begin(opts)  start tracking and show the progress section
 //   step(n, done, total)   called by the renderer's per-frame pump
 //   drained()    the placement queue is empty
 //   terrain(queued, processing, ready)  Cesium tileLoadProgressEvent
-//   finish()     hide the panel (fade)
-//   fail(msg)    something went wrong; show it instead of an eternal spinner
+//   finish()     mark the build complete, leave the summary visible
+//   fail(msg)    something went wrong; show it in the progress section
 
 (function () {
     'use strict';
-
-    /** Extensions worth counting as "the 3D payload". */
-    var ASSET_RE = /\.(glb|gltf|bin|basis|ktx2|png|jpe?g|webp|tiff?|terrain|dds|json)(?:$|\?)/i;
-    /** Terrain tile payloads are usually json/tiff/binary without an extension. */
-    var TERRAIN_HINT = /terrain|tile|swisstopo|mapterhorn|copernicus|dem/i;
 
     var state = {
         active: false,
@@ -56,105 +54,11 @@
         assetsPending: 0,
         operable: false,
         phase: '',
-        dismissed: false,
-        bytesAtStart: 0,
-        cachedAssetBytes: 0,
-        assetBytesCheckedAt: 0
+        failure: ''
     };
 
     // -------------------------------------------------------------------------
-    // Panel DOM (built once, reused)
-    // -------------------------------------------------------------------------
-    var el = null;
-
-    function buildPanel() {
-        if (el) return el;
-        var host = document.createElement('div');
-        host.id = 'osm3d-loading';
-        host.setAttribute('role', 'status');
-        host.setAttribute('aria-live', 'polite');
-        host.style.cssText = [
-            'position:fixed',
-            'top:16px',
-            'right:16px',
-            'z-index:10000',
-            'width:264px',
-            'padding:12px 14px 11px',
-            'border-radius:10px',
-            'background:rgba(18,22,28,0.90)',
-            'color:#eef2f6',
-            'font:13px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif',
-            'box-shadow:0 6px 24px rgba(0,0,0,0.45)',
-            'pointer-events:none',
-            'transition:opacity .35s ease, transform .35s ease'
-        ].join(';');
-
-        host.innerHTML =
-            '<div style="display:flex;align-items:center;gap:8px;pointer-events:none">' +
-                '<span class="lp-grip" title="Drag to move" aria-hidden="true" ' +
-                    'style="pointer-events:auto;cursor:move;touch-action:none;user-select:none;' +
-                    'opacity:.55;font:14px/1 system-ui,sans-serif">⠿</span>' +
-                '<div class="lp-title" style="flex:1;font-weight:600;letter-spacing:.2px"></div>' +
-                '<button class="lp-close" type="button" aria-label="Hide loading statistics" title="Hide loading statistics" ' +
-                    'style="pointer-events:auto;cursor:pointer;width:22px;height:22px;line-height:1;' +
-                    'border:1px solid rgba(255,255,255,.28);border-radius:5px;background:transparent;' +
-                    'color:#eef2f6;font:16px/1 system-ui,sans-serif;padding:0">×</button>' +
-            '</div>' +
-            '<div class="lp-pct" style="display:flex;align-items:baseline;gap:6px;margin-top:6px">' +
-                '<span class="lp-pct-value" style="font-size:26px;font-weight:700;line-height:1">0%</span>' +
-                '<span class="lp-stage" style="font-size:12px;opacity:.72"></span>' +
-            '</div>' +
-            '<div class="lp-bar" style="position:relative;height:6px;margin-top:9px;border-radius:3px;background:rgba(255,255,255,.14);overflow:hidden">' +
-                '<div class="lp-fill" style="position:absolute;inset:0 auto 0 0;width:0%;border-radius:3px;background:linear-gradient(90deg,#3fa9f5,#5fd0a5);transition:width .25s ease"></div>' +
-            '</div>' +
-            '<div class="lp-eta" style="margin-top:9px;font-variant-numeric:tabular-nums">Calculating…</div>' +
-            '<div class="lp-bytes" style="margin-top:2px;font-size:12px;opacity:.72;font-variant-numeric:tabular-nums"></div>';
-
-        document.body.appendChild(host);
-        // Same corner problem as the navigation panel: the grip moves the whole
-        // stats panel so the scene (or the other panel) is not covered.
-        if (window.panelDrag) {
-            window.panelDrag.makeDraggable(host, host.querySelector('.lp-grip'));
-        }
-        var reopen = document.createElement('button');
-        reopen.type = 'button';
-        reopen.textContent = '3D loading stats';
-        reopen.setAttribute('aria-label', 'Show loading statistics');
-        reopen.style.cssText = [
-            'position:fixed',
-            'top:16px',
-            'right:16px',
-            'z-index:10000',
-            'display:none',
-            'padding:7px 10px',
-            'border:1px solid rgba(255,255,255,.28)',
-            'border-radius:8px',
-            'background:rgba(18,22,28,0.92)',
-            'color:#eef2f6',
-            'font:12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif',
-            'box-shadow:0 6px 24px rgba(0,0,0,0.45)',
-            'cursor:pointer'
-        ].join(';');
-        document.body.appendChild(reopen);
-
-        el = {
-            host: host,
-            reopen: reopen,
-            close: host.querySelector('.lp-close'),
-            title: host.querySelector('.lp-title'),
-            pct: host.querySelector('.lp-pct-value'),
-            stage: host.querySelector('.lp-stage'),
-            fill: host.querySelector('.lp-fill'),
-            eta: host.querySelector('.lp-eta'),
-            bytes: host.querySelector('.lp-bytes')
-        };
-        el.close.addEventListener('click', function () { window.loadingProgress.close(); });
-        el.reopen.addEventListener('click', function () { window.loadingProgress.open(); });
-        return el;
-    }
-
-    // -------------------------------------------------------------------------
-    // Formatting helpers
+    // Formatting
     // -------------------------------------------------------------------------
     function formatClock(ms) {
         if (!isFinite(ms) || ms < 0) return '—';
@@ -168,65 +72,22 @@
         return minutes + ':' + (seconds < 10 ? '0' : '') + seconds;   // e.g. 2:05
     }
 
-    function formatBytes(bytes) {
-        if (!isFinite(bytes) || bytes <= 0) return '0 B';
-        var units = ['B', 'KB', 'MB', 'GB'];
-        var i = Math.floor(Math.log(bytes) / Math.log(1024));
-        if (i < 0) i = 0;
-        if (i >= units.length) i = units.length - 1;
-        var value = bytes / Math.pow(1024, i);
-        return (i === 0 ? value.toFixed(0) : value.toFixed(1)) + ' ' + units[i];
-    }
-
-    /**
-     * Bytes actually received for the 3D payload, per the Resource Timing API.
-     *
-     * This is the honest number: it counts what the network handed over for
-     * glTF buffers, textures and terrain tiles, which is what makes the wait
-     * feel long. TransferSize is 0 for cache hits, so encodedBodySize is used
-     * as a floor — otherwise a warm reload would report 0 B and look broken.
-     */
-    function assetBytes() {
-        var total = 0;
-        try {
-            var entries = performance.getEntriesByType('resource');
-            for (var i = 0; i < entries.length; i++) {
-                var entry = entries[i];
-                if (!ASSET_RE.test(entry.name) && !TERRAIN_HINT.test(entry.name)) continue;
-                // transferSize is the wire size (0 on a cache hit), encodedBodySize
-                // is the compressed body. decodedBodySize is the DECOMPRESSED
-                // size and would inflate a compressed .glb several times over,
-                // so it is deliberately not counted.
-                total += Math.max(entry.transferSize || 0, entry.encodedBodySize || 0);
-            }
-        } catch (e) { /* Resource Timing unavailable */ }
-        return total;
-    }
-
-    /** JS heap in use, when the browser exposes it (Chrome/Edge do). */
-    function heapBytes() {
-        try {
-            if (performance.memory && performance.memory.usedJSHeapSize) return performance.memory.usedJSHeapSize;
-        } catch (e) { /* not available */ }
-        return null;
-    }
-
     // -------------------------------------------------------------------------
     // Progress maths
     // -------------------------------------------------------------------------
     /**
      * Blended completion 0..1.
      *
-     * Placement dominates (0.65) because that is the work we control, terrain
-     * refinement takes 0.25 (it has its own, much longer tail), and bytes are
-     * only used as a sanity floor when the queue is already empty: with a
-     * one-model query the queue finishes in a frame while a 40 MB DEM is still
-     * arriving, and reporting 100% then would be a lie.
+     * Placement dominates (0.55) because that is the work we control, terrain
+     * refinement takes 0.25 (it has its own, much longer tail), and a second
+     * queue (buildings) adds its own 20% when it has work. Loaded bytes are
+     * not blended in here: the panel shows them separately, from the same
+     * Resource Timing source it uses for every other download.
      */
     function progressRatio() {
         if (state.operable) return 1;
         // Weights are renormalised over the channels that actually have work.
-        // A hard-coded "+10% already done" once made the panel open at 30%
+        // A hard-coded "already done" bonus once made the panel open at 30%
         // before a single model was placed.
         var placed = state.drained ? 1
             : (state.placementTotal > 0 ? Math.min(1, state.placed / state.placementTotal) : 0);
@@ -253,6 +114,7 @@
     }
 
     function stageLabel() {
+        if (state.failure) return state.failure;
         if (state.phase) return state.phase;
         var sub = state.sub;
         if (sub.total > 0 && sub.done < sub.total) return 'building footprints';
@@ -276,8 +138,7 @@
         }
         if (!state.rate || state.rate <= 0) {
             // No throughput yet. If nothing is left to place, we can still be
-            // honest about the terrain tail instead of showing "estimating…" for
-            // a queue that is already empty.
+            // honest about the terrain tail instead of showing "estimating…".
             var remaining0 = Math.max(0, state.placementTotal - state.placed);
             if (remaining0 > 0) return null;
             var t0 = state.terrain;
@@ -293,52 +154,56 @@
         return (remaining / state.rate) * 1000;
     }
 
-    function render() {
-        if (!el) return;
-        var pct = progressRatio();
-        el.title.textContent = state.title;
-        el.pct.textContent = Math.round(pct * 100) + '%';
-        el.stage.textContent = stageLabel();
-        el.fill.style.width = (pct * 100).toFixed(1) + '%';
+    // -------------------------------------------------------------------------
+    // Publish into the single memory & data panel
+    // -------------------------------------------------------------------------
+    function publish() {
+        var panel = window.resourceBudget;
+        if (!panel || !panel.progress) return;
 
+        var pct = state.failure ? 1 : progressRatio();
         var eta = etaMs();
-        var elapsed = Date.now() - state.startedAt;
-        el.eta.textContent = 'elapsed ' + formatClock(elapsed) +
-            (state.operable ? ' · ready' : (state.drained
-                ? (eta === null ? ' · waiting for full readiness' : ' · roughly ' + formatClock(eta) + ' left')
-                :
-                (eta === null ? ' · working…' : ' · about ' + formatClock(eta) + ' left')));
+        // Time PASSED, next to the estimate, on the same line: the two only mean
+        // something together, and a clock that visibly counts up is the only way
+        // to tell a slow build from a frozen one.
+        var hasClock = state.startedAt > 0;
+        var elapsed = hasClock ? Date.now() - state.startedAt : 0;
+        var elapsedText = !hasClock ? ''
+            : state.operable ? 'built in ' + formatClock(elapsed)
+            : 'elapsed ' + formatClock(elapsed);
+        var etaText = state.failure ? ''
+            : state.operable ? 'ready'
+            : state.drained
+                ? (eta === null ? 'waiting for full readiness' : 'roughly ' + formatClock(eta) + ' left')
+                : (eta === null ? 'working…' : 'about ' + formatClock(eta) + ' left');
 
-        var now = Date.now();
-        if (now - state.assetBytesCheckedAt >= 1000) {
-            state.cachedAssetBytes = assetBytes();
-            state.assetBytesCheckedAt = now;
-        }
-        var bytes = state.cachedAssetBytes;
-        var heap = heapBytes();
-        var renderer = window.modelRenderer;
-        var memory = renderer && typeof renderer.memoryReport === 'function' ? renderer.memoryReport() : '';
-        el.bytes.textContent = formatBytes(bytes) + ' loaded' +
-            (heap !== null ? ' · heap ' + formatBytes(heap) : '') +
-            (state.placementTotal ? ' · ' + state.placed + '/' + state.placementTotal + ' features' : '') +
-            (state.modelsPlaced !== null ? ' · ' + state.modelsPlaced + ' models' : '') +
-            (state.sub.total ? ' · ' + state.sub.done + '/' + state.sub.total + ' buildings' : '') +
-            (memory ? ' · ' + memory : '');
-        el.host.style.display = state.dismissed ? 'none' : 'block';
-        el.reopen.style.display = state.dismissed ? 'block' : 'none';
+        var detail = [];
+        if (state.placementTotal) detail.push(state.placed + ' / ' + state.placementTotal + ' features');
+        // The finished stage line already says "N models loaded"; do not repeat
+        // it in the detail row.
+        if (state.modelsPlaced !== null && !state.operable) detail.push(state.modelsPlaced + ' models');
+        if (state.sub.total) detail.push(state.sub.done + ' / ' + state.sub.total + ' buildings');
+        if (state.assetsPending > 0) detail.push(state.assetsPending + ' asset(s) pending');
+
+        panel.progress({
+            title: state.title,
+            ratio: pct,
+            stage: stageLabel(),
+            detail: detail.join(' · '),
+            eta: etaText,
+            elapsed: elapsedText,
+            timing: [elapsedText, etaText].filter(Boolean).join(' · '),
+            error: !!state.failure
+        });
     }
 
     // -------------------------------------------------------------------------
     // Public surface
     // -------------------------------------------------------------------------
     window.loadingProgress = {
-        /**
-         * Show the panel. It remains visible until readiness is reported or
-         * the user explicitly hides the statistics.
-         */
+        /** Start tracking; the section appears in the memory panel. */
         begin: function (opts) {
             opts = opts || {};
-            var panel = buildPanel();
             state.active = true;
             state.title = opts.title || 'Building 3D scene';
             state.startedAt = Date.now();
@@ -353,27 +218,21 @@
             state.assetsPending = 0;
             state.operable = false;
             state.phase = '';
-            state.dismissed = false;
-            state.bytesAtStart = assetBytes();
-            state.cachedAssetBytes = state.bytesAtStart;
-            state.assetBytesCheckedAt = Date.now();
-            panel.host.style.opacity = '1';
-            panel.host.style.display = 'block';
-            panel.reopen.style.display = 'none';
-            this.render();
+            state.failure = '';
+            publish();
 
-            var self = this;
-            this._timer = setInterval(function () { self.render(); }, 250);
+            if (this._timer) clearInterval(this._timer);
+            this._timer = setInterval(function () { publish(); }, 250);
         },
 
         phase: function (label) {
             state.phase = label || '';
-            if (state.active) render();
+            if (state.active) publish();
         },
 
         assetsPending: function (count) {
             state.assetsPending = Math.max(0, Number(count) || 0);
-            if (state.active) render();
+            if (state.active) publish();
         },
 
         /**
@@ -382,12 +241,12 @@
          */
         total: function (n) {
             if (isFinite(n) && n >= 0) state.placementTotal = n;
-            if (state.active) render();
+            if (state.active) publish();
         },
 
         /**
-         * Final line: the pass is over, this is what it produced. The panel
-         * stays up for a moment (index.js closes it) so the user sees the result.
+         * Final line: the pass is over, this is what it produced. The section
+         * stays up so the result is visible.
          */
         summary: function (placed) {
             // `placed` is the number of MODELS, not of features: the bar tracks
@@ -397,7 +256,7 @@
             state.modelsPlaced = isFinite(placed) ? placed : 0;
             state.phase = '';
             state.title = 'Finishing 3D scene';
-            render();
+            publish();
         },
 
         /** Called by the renderer's per-frame pump after each feature. */
@@ -418,7 +277,7 @@
         drained: function () {
             if (!state.active) return;
             state.drained = true;
-            this.render();
+            publish();
         },
 
         /**
@@ -428,7 +287,7 @@
         sub: function (total, done) {
             if (isFinite(total)) state.sub.total = total;
             if (isFinite(done)) state.sub.done = done;
-            if (state.active) render();
+            if (state.active) publish();
         },
 
         /** Cesium tileLoadProgressEvent. */
@@ -436,29 +295,33 @@
             state.terrain = { queued: queued, processing: processing, ready: ready, valid: true };
         },
 
-        render: render,
+        render: publish,
 
         /** Mark the tracked work complete and leave its result visible. */
         finish: function (title) {
             if (this._timer) { clearInterval(this._timer); this._timer = null; }
             state.active = false;
-            if (!el) return;
             state.operable = true;
+            // A finished build is, by definition, past placement. Without this
+            // the final frame still said "placing models" next to 100%.
+            state.drained = true;
             state.phase = '';
+            state.failure = '';
             state.title = title || (state.modelsPlaced !== null ? '3D scene ready' : 'Loading complete');
-            render();
+            publish();
         },
 
-        /** Hide statistics without stopping progress tracking. */
+        /** Remove the progress section (the memory panel itself stays). */
         close: function () {
-            state.dismissed = true;
-            if (el) render();
+            if (this._timer) { clearInterval(this._timer); this._timer = null; }
+            if (window.resourceBudget && window.resourceBudget.clearProgress) {
+                window.resourceBudget.clearProgress();
+            }
         },
 
-        /** Reopen statistics after they have been hidden. */
+        /** Re-publish the last progress snapshot. */
         open: function () {
-            state.dismissed = false;
-            if (el) render();
+            publish();
         },
 
         /** Never leave the user staring at a bar that will not move. */
@@ -466,22 +329,14 @@
             if (this._timer) { clearInterval(this._timer); this._timer = null; }
             state.active = false;
             state.operable = false;
-            state.dismissed = false;
-            var panel = buildPanel();
-            panel.host.style.opacity = '1';
-            panel.host.style.display = 'block';
-            panel.reopen.style.display = 'none';
-            panel.title.textContent = '3D scene could not be completed';
-            panel.stage.textContent = '';
-            panel.fill.style.width = '100%';
-            panel.fill.style.background = '#c0552f';
-            panel.eta.textContent = message || 'Unknown error';
-            panel.bytes.textContent = '';
+            state.failure = message || '3D scene could not be completed';
+            state.title = '3D scene could not be completed';
+            publish();
         }
     };
 
-    // A 3D session can be torn down at any time; make sure the panel goes with
-    // it, otherwise leaving 3D during a load leaves a dead overlay on screen.
+    // A 3D session can be torn down at any time; make sure the progress section
+    // goes with it, otherwise leaving 3D leaves a dead bar on screen.
     window.addEventListener('ol3dDestroyed', function () {
         if (window.loadingProgress) {
             window.loadingProgress.finish();

@@ -53,6 +53,49 @@
     var MAX_CACHED = 3;
     var STORAGE_KEY = 'osm3dPrechargeCollapsed';
 
+    // Report the charged bodies to the central budget manager, so this cache
+    // is counted (and trimmed) together with every other one instead of
+    // keeping its own private limit.
+    var budget = window.resourceBudget && window.resourceBudget.account
+        ? window.resourceBudget.account('precharge', {
+            label: 'GeoJSON precharge',
+            unit: 'files',
+            budgetCount: MAX_CACHED,
+            budgetBytes: MAX_CACHED_HEAP_BYTES,
+            priority: 40,
+            evict: releaseCached
+        })
+        : null;
+
+    /**
+     * Hand cached response bodies back to the browser, least recently used
+     * first, until both the byte and the count request are met.
+     */
+    function releaseCached(needBytes, needCount) {
+        var wantBytes = Math.max(0, Number(needBytes) || 0);
+        var wantCount = Math.max(0, Number(needCount) || 0);
+        var ready = [];
+        var url;
+        for (url in cache) {
+            if (cache[url].state === 'ready' && cache[url].data) ready.push(url);
+        }
+        ready.sort(function (a, b) { return cache[a].lastUsed - cache[b].lastUsed; });
+        var freedBytes = 0;
+        var freedCount = 0;
+        for (var i = 0; i < ready.length; i++) {
+            if (freedBytes >= wantBytes && freedCount >= wantCount) break;
+            var entry = cache[ready[i]];
+            freedBytes += entry.cacheCost || 0;
+            freedCount++;
+            entry.data = null;      // release the cached response body
+            entry.cacheCost = 0;
+            entry.state = 'idle';
+            if (budget) budget.remove(entry.url);
+            debug('released', nameOf(entry.url));
+        }
+        return freedBytes;
+    }
+
     var cache = Object.create(null);     // url -> entry
     var charging = false;
     var pendingQueue = [];
@@ -368,14 +411,10 @@
             }
         }
         // Keep recently used entries and evict until both limits are satisfied.
-        ready.sort(function (a, b) { return cache[a].lastUsed - cache[b].lastUsed; });
-        while (ready.length > MAX_CACHED || retainedBytes > MAX_CACHED_HEAP_BYTES) {
-            var victim = ready.shift();
-            retainedBytes -= cache[victim].cacheCost || 0;
-            cache[victim].data = null;      // release the cached response body
-            cache[victim].cacheCost = 0;
-            cache[victim].state = 'idle';
-            debug('evicted', nameOf(victim));
+        var overBytes = retainedBytes - MAX_CACHED_HEAP_BYTES;
+        var overCount = ready.length - MAX_CACHED;
+        if (overBytes > 0 || overCount > 0) {
+            releaseCached(Math.max(0, overBytes), Math.max(0, overCount));
         }
     }
 
@@ -419,6 +458,7 @@
                 entry.cacheCost = entry.bytes;
                 entry.lastUsed = Date.now();
                 entry.elapsedMs = Date.now() - entry.startedAt;
+                if (budget) budget.set(entry.url, entry.bytes);
                 debug('ready', entry.label, formatBytes(entry.bytes), entry.features + ' features');
                 evictOldCaches();
                 render();
@@ -518,13 +558,22 @@
         take: function (url) {
             var entry = cache[url];
             if (!entry || entry.state !== 'ready' || !entry.data) return null;
+            // Hold the Blob in a local BEFORE clearing the cache slot.
+            //
+            // The slot is cleared so the bytes are not counted twice (once in
+            // this cache, once in whatever parses it); the caller still needs
+            // the blob itself. Returning entry.data after setting it to null
+            // handed back null every time, so the loader re-fetched every
+            // "precharged" file and the whole precharge pass was wasted work.
+            var data = entry.data;
             entry.state = 'taken';
             entry.lastUsed = Date.now();
             entry.data = null;
             entry.cacheCost = 0;
+            if (budget) budget.remove(entry.url);
             debug('taken', entry.label, entry.features + ' features');
             render();
-            return entry.data;
+            return data;
         },
 
         info: function (url) {
@@ -539,6 +588,7 @@
         /** Drop a cached file and release its response body. */
         forget: function (url) {
             if (cache[url]) cache[url].data = null;
+            if (budget) budget.remove(url);
             delete cache[url];
             render();
         },

@@ -263,6 +263,112 @@ function isUndergroundViewEnabled() {
 }
 
 /**
+ * Whether a feature belongs to the indoor level being viewed.
+ *
+ * Returns `true` / `false` against the selected level, and `null` when
+ * the feature says nothing about levels at all. That third answer is
+ * the one that matters here: a shop sign, a bench or a road with no
+ * `level` tag is not "on floor 3" — it is surface scenery, so in a
+ * floor view it must not be drawn, while a feature that really is on
+ * the floor must be drawn normally.
+ *
+ * @param {ol.Feature} feature
+ * @param {String|Number|null} activeLevel
+ * @returns {Boolean|null}
+ */
+function featureMatchesIndoorLevel(feature, activeLevel) {
+    if (!feature || typeof feature.get !== 'function') return null;
+    if (activeLevel === null || activeLevel === undefined || activeLevel === '') return true;
+    const levelTags = [feature.get('level'), feature.get('repeat_on')]
+        .filter(value => value !== undefined && value !== null && value !== '')
+        .map(String);
+    const hasLevelRange = feature.get('min_level') !== undefined ||
+        feature.get('max_level') !== undefined;
+    const floorFeature = !!(feature.get('indoor') || feature.get('door') ||
+        feature.get('window') || feature.get('highway') === 'steps' ||
+        feature.get('highway') === 'elevator');
+    if (!levelTags.length && !hasLevelRange && !floorFeature) return null;
+
+    const selectedLabel = String(activeLevel).trim().toLowerCase();
+    const selectedNumbers = window.indoor && window.indoor.parseLevelList
+        ? window.indoor.parseLevelList(activeLevel) : null;
+    const selectedNumber = selectedNumbers && selectedNumbers.length
+        ? selectedNumbers[0] : parseOsNumber(activeLevel);
+    const taggedLevels = [];
+    levelTags.forEach(value => {
+        if (window.indoor && window.indoor.parseLevelList) {
+            const parsed = window.indoor.parseLevelList(value);
+            if (parsed) taggedLevels.push.apply(taggedLevels, parsed);
+        }
+        value.split(/[;,]/).forEach(tagged => {
+            if (tagged.trim()) taggedLevels.push(tagged.trim().toLowerCase());
+        });
+    });
+    const hasExplicitLevels = levelTags.length > 0;
+    const matchesExplicit = taggedLevels.some(tagged => {
+        if (typeof tagged === 'number' && isFinite(selectedNumber)) return tagged === selectedNumber;
+        if (String(tagged) === selectedLabel) return true;
+        const number = parseOsNumber(tagged);
+        return isFinite(number) && isFinite(selectedNumber) && number === selectedNumber;
+    });
+    let matchesRange = false;
+    if (hasLevelRange && isFinite(selectedNumber)) {
+        const minimum = window.indoor && window.indoor.parseLevelList
+            ? window.indoor.parseLevelList(feature.get('min_level')) : null;
+        const maximum = window.indoor && window.indoor.parseLevelList
+            ? window.indoor.parseLevelList(feature.get('max_level')) : null;
+        if (minimum && maximum && minimum.length && maximum.length) {
+            matchesRange = selectedNumber >= Math.min.apply(null, minimum) &&
+                selectedNumber <= Math.max.apply(null, maximum);
+        }
+    }
+    const defaultGroundLevel = !hasExplicitLevels && !hasLevelRange && floorFeature &&
+        (selectedLabel === '0' || selectedLabel === 'g' || selectedLabel === 'ground');
+    return !!(matchesExplicit || matchesRange || defaultGroundLevel);
+}
+
+/**
+ * Height of the floor a feature sits on, in metres above ground.
+ *
+ * A sign tagged `level=3` belongs at the third storey. Placed at the
+ * fixed sign height instead it ends up inside the first floor slab or
+ * behind a wall, which is what makes it look like a dark rectangle
+ * rather than a plaque. Level 0, negatives and untagged features keep
+ * the normal height (0), so surface signs are untouched.
+ *
+ * @param {ol.Feature} feature
+ * @param {Number[]} lonLat
+ * @returns {Number} metres to add to the sign height
+ */
+function indoorLevelLiftMeters(feature, lonLat) {
+    if (!feature || typeof feature.get !== 'function' || !lonLat) return 0;
+    if (!window.indoor || typeof window.indoor.levelBaseFor !== 'function') return 0;
+    const levels = window.indoor.parseLevelList
+        ? window.indoor.parseLevelList(feature.get('level')) : null;
+    if (!levels || !levels.length) return 0;
+    const level = levels[0];
+    if (!isFinite(level) || level <= 0) return 0;
+    try {
+        const base = window.indoor.levelBaseFor(lonLat, level);
+        return isFinite(base) && base > 0 ? base : 0;
+    } catch (e) { return 0; }
+}
+
+/**
+ * World height of a POI sign: the ground under it, plus the floor its
+ * feature is tagged on, plus the sign height above that floor.
+ *
+ * @param {ol.Feature} feature
+ * @param {Number[]} lonLat
+ * @returns {Number} metres above sea level
+ */
+function poiSignHeightMeters(feature, lonLat) {
+    const config = (window.poiSigns && window.poiSigns.config) || {};
+    const ground = sampleGroundElevation(lonLat[0], lonLat[1]);
+    return ground + indoorLevelLiftMeters(feature, lonLat) + (config.heightMeters || 4.4);
+}
+
+/**
  * Check whether a feature has a positive OSM bridge value.
  * @param {ol.Feature} feature - OpenLayers feature with OSM tags as properties
  * @returns {boolean} True when the feature is tagged as a bridge
@@ -1208,6 +1314,24 @@ function getFeatureHeightOffset(feature) {
     return typeof offset === 'number' && isFinite(offset) ? offset : 0;
 }
 
+// Live primitives reported to the central memory panel. The renderer owns its
+// own ceiling (memoryConfig.maxLivePrimitives); this account makes the same
+// number visible next to every other cache, with the current count and its
+// percentage of the budget.
+const primitiveBudget = window.resourceBudget && window.resourceBudget.account
+    ? window.resourceBudget.account('primitives', {
+        label: 'Live 3D primitives',
+        unit: 'primitives',
+        budgetCount: memoryConfig.maxLivePrimitives,
+        note: 'Cesium models, repetitions and area textures in the scene',
+        priority: 140
+    })
+    : null;
+
+function publishPrimitiveCensus(count) {
+    if (primitiveBudget) primitiveBudget.sample(count);
+}
+
 window.modelRenderer = {
 
     loadedModels: new Map(),          // Track live primitives by stable key
@@ -1267,9 +1391,17 @@ window.modelRenderer = {
             this.cleanupModelPool();
         }
         
-        // Create new model if pool is empty
+        // Create new model if pool is empty.
+        //
+        // cacheKey is what makes repeated models cheap. A city has thousands of
+        // instances of the same handful of .glb files, and without a cache key
+        // Cesium decodes each glTF separately: one JSON parse, texture decode
+        // and buffer upload per street lamp. With it, every instance of the
+        // same url shares the decoded asset, so placing the 500th lamp is
+        // almost free. This is the single biggest cost in model loading.
         const newModel = cesiumScene.primitives.add(Cesium.Model.fromGltf({
             url: modelUrl,
+            cacheKey: modelUrl,
             show: true
         }));
         this.trackModelReadiness(newModel, modelUrl);
@@ -1474,6 +1606,7 @@ window.modelRenderer = {
         if (previousKind) this.liveByKind[previousKind] = Math.max(0, this.liveByKind[previousKind] - 1);
         if (newKind) this.liveByKind[newKind] = (this.liveByKind[newKind] || 0) + 1;
         this.liveTotal = this.liveByKind.model + this.liveByKind.repetition + this.liveByKind.texture;
+        publishPrimitiveCensus(this.liveTotal);
     },
 
     /** Record a live primitive under `key`. Replaces any entry already there. */
@@ -1517,52 +1650,12 @@ window.modelRenderer = {
             ? getOsmLayer(feature) === this.activeOsmLayer
             : underground === undergroundVisible;
         if (activeLevel !== null && activeLevel !== undefined && activeLevel !== '') {
-            const levelTags = [feature.get('level'), feature.get('repeat_on')]
-                .filter(value => value !== undefined && value !== null && value !== '')
-                .map(String);
-            const hasLevelRange = feature.get('min_level') !== undefined ||
-                feature.get('max_level') !== undefined;
-            const floorFeature = !!(feature.get('indoor') || feature.get('door') ||
-                feature.get('window') || feature.get('highway') === 'steps' ||
-                feature.get('highway') === 'elevator');
-            if (levelTags.length || hasLevelRange || floorFeature) {
-                const selectedLabel = String(activeLevel).trim().toLowerCase();
-                const selectedNumbers = window.indoor && window.indoor.parseLevelList
-                    ? window.indoor.parseLevelList(activeLevel) : null;
-                const selectedNumber = selectedNumbers && selectedNumbers.length
-                    ? selectedNumbers[0] : parseOsNumber(activeLevel);
-                const taggedLevels = [];
-                levelTags.forEach(value => {
-                    if (window.indoor && window.indoor.parseLevelList) {
-                        const parsed = window.indoor.parseLevelList(value);
-                        if (parsed) taggedLevels.push.apply(taggedLevels, parsed);
-                    }
-                    value.split(/[;,]/).forEach(tagged => {
-                        if (tagged.trim()) taggedLevels.push(tagged.trim().toLowerCase());
-                    });
-                });
-                const hasExplicitLevels = levelTags.length > 0;
-                const matchesExplicit = taggedLevels.some(tagged => {
-                    if (typeof tagged === 'number' && isFinite(selectedNumber)) return tagged === selectedNumber;
-                    if (String(tagged) === selectedLabel) return true;
-                    const number = parseOsNumber(tagged);
-                    return isFinite(number) && isFinite(selectedNumber) && number === selectedNumber;
-                });
-                let matchesRange = false;
-                if (hasLevelRange && isFinite(selectedNumber)) {
-                    const minimum = window.indoor && window.indoor.parseLevelList
-                        ? window.indoor.parseLevelList(feature.get('min_level')) : null;
-                    const maximum = window.indoor && window.indoor.parseLevelList
-                        ? window.indoor.parseLevelList(feature.get('max_level')) : null;
-                    if (minimum && maximum && minimum.length && maximum.length) {
-                        matchesRange = selectedNumber >= Math.min.apply(null, minimum) &&
-                            selectedNumber <= Math.max.apply(null, maximum);
-                    }
-                }
-                const defaultGroundLevel = !hasExplicitLevels && !hasLevelRange && floorFeature &&
-                    (selectedLabel === '0' || selectedLabel === 'g' || selectedLabel === 'ground');
-                visible = visible && (matchesExplicit || matchesRange || defaultGroundLevel);
-            }
+            // Only what the tags put on this floor stays visible. A model
+            // with no level information at all is surface scenery: before,
+            // the filter only ran for features that already had level tags,
+            // so one untagged sign stayed inside every storey of its
+            // building no matter which level was selected.
+            visible = visible && featureMatchesIndoorLevel(feature, activeLevel) === true;
         }
         const items = entry.kind === 'texture'
             ? (Array.isArray(entry.primitives) ? entry.primitives : [entry.primitives])
@@ -1572,12 +1665,64 @@ window.modelRenderer = {
         });
     },
 
+    /**
+     * Show only the POI signs and house-number plaques that belong to the
+     * floor being viewed.
+     *
+     * Signs are plain billboards in their own data source, so the model
+     * filter above never reached them: they were placed at sign height and
+     * stayed there for every level of the building. In a floor view that
+     * reads as the same plaque sitting inside all the storeys at once.
+     * The 3D nav panel switch is still respected — an entity is only shown
+     * when the switch is on AND its feature is on the active floor.
+     *
+     * @param {String|Number|null} activeLevel
+     */
+    setActiveLevelSignVisibility: function(activeLevel) {
+        const signsShown = this._signsVisible !== false;
+        const apply = function(entity, feature, lonLat) {
+            if (!entity || !entity.billboard) return;
+            const onLevel = featureMatchesIndoorLevel(feature, activeLevel) === true;
+            try { entity.billboard.show = signsShown && onLevel; } catch (e) { /* scene already gone */ }
+            // Buildings register their min_level/max_level when the indoor
+            // visuals are built, which happens after the first placement
+            // sweep: re-seat the plaque now that its floor is known, so a
+            // level-3 sign is drawn at level 3 instead of at pavement
+            // height (where it used to sit inside the first floor slab).
+            if (onLevel && lonLat) {
+                try {
+                    entity.position = Cesium.Cartesian3.fromDegrees(
+                        lonLat[0], lonLat[1], poiSignHeightMeters(feature, lonLat));
+                } catch (e) { /* scene already gone */ }
+            }
+        };
+
+        if (this._poiSigns) {
+            this._poiSigns.forEach(function(entry, feature) {
+                if (!entry || entry.sessionId !== this._session3dId) return;
+                apply(entry.entity, feature, entry.lonLat);
+            }, this);
+        }
+        if (this._houseNumberIndex) {
+            this._houseNumberIndex.forEach(function(bucket) {
+                (bucket || []).forEach(function(placed) {
+                    if (!placed || placed.sessionId !== this._session3dId) return;
+                    apply(placed.entity, placed.feature);
+                });
+            });
+        }
+    },
+
     setActiveLevelVisibility: function(activeLevel) {
-        if (!this.loadedModels) return;
         this.activeIndoorLevel = activeLevel;
+        // Signs live outside loadedModels, so they are filtered even when
+        // no model was ever placed.
+        this.setActiveLevelSignVisibility(activeLevel);
+        if (!this.loadedModels) return;
         this.loadedModels.forEach(function(entry) {
             this.setActiveLevelEntryVisibility(entry, activeLevel);
         }, this);
+        this.setActiveLevelSignVisibility(activeLevel);
         const scene = window.ol3d && window.ol3d.getCesiumScene
             ? window.ol3d.getCesiumScene()
             : null;
@@ -1755,6 +1900,7 @@ window.modelRenderer = {
         this.loadedModels.clear();
         this.liveByKind = { model: 0, repetition: 0, texture: 0 };
         this.liveTotal = 0;
+        publishPrimitiveCensus(0);
     },
 
     /** Rebuild the census from loadedModels. Defensive: catches any drift. */
@@ -1765,6 +1911,7 @@ window.modelRenderer = {
             this.liveByKind[kind] = (this.liveByKind[kind] || 0) + 1;
         }, this);
         this.liveTotal = this.liveByKind.model + this.liveByKind.repetition + this.liveByKind.texture;
+        publishPrimitiveCensus(this.liveTotal);
         return this.liveTotal;
     },
 
@@ -2019,6 +2166,7 @@ window.modelRenderer = {
             return memoryConfig.maxLivePrimitives;
         }
         memoryConfig.maxLivePrimitives = next;
+        if (primitiveBudget) primitiveBudget.configure({ budgetCount: next });
         console.log('🎯 budget now ' + next + ' primitive(s) — was ' + this.liveTotal + ' live');
         // Deliberately does NOT kick off a sweep.
         //
@@ -2923,6 +3071,9 @@ window.modelRenderer = {
         const sceneToUse = cesiumScene || window.ol3d.getCesiumScene();
         const repCesiumModel = sceneToUse.primitives.add(Cesium.Model.fromGltf({
             url: repModel.uri,
+            // Repetitions are the worst case for duplicate decoding: fences and
+            // kerbs repeat the same glb dozens of times along one way.
+            cacheKey: repModel.uri,
             modelMatrix: repModelMatrix,
             scale: repModel.scale || 1.0,
             show: true
@@ -4168,8 +4319,10 @@ window.modelRenderer = {
             // footprint, i.e. exactly on the façade plane).
             eyeOffset: new Cesium.Cartesian3(0, 0, -HOUSE_NUMBER_CONFIG.depthOffsetMeters),
             // Signs and house numbers share one switch in the 3D nav panel, so
-            // one placed while they are hidden must come in hidden too.
-            show: this._signsVisible !== false
+            // one placed while they are hidden must come in hidden too — and
+            // so must one whose entrance is not on the floor being viewed.
+            show: this._signsVisible !== false &&
+                featureMatchesIndoorLevel(feature, this.activeIndoorLevel) === true
         };
         // Above the sign when the same feature is a POI, so the blue plaque
         // never covers the sign's emoji, name or description.
@@ -4191,8 +4344,11 @@ window.modelRenderer = {
         const placedHere = this._houseNumberIndex.get(houseNumber) || [];
         placedHere.push({
             lon: lonLat[0], lat: lonLat[1], layer: layer, sessionId: this._session3dId,
-            // Kept so setSignsVisible() can reach the billboard again.
-            entity: entity
+            // Kept so setSignsVisible() and the level filter can reach the
+            // billboard again, and so the plaque can be tested against the
+            // floor it belongs to.
+            entity: entity,
+            feature: feature
         });
         this._houseNumberIndex.set(houseNumber, placedHere);
         if (debugConfig.enabled) {
@@ -4225,24 +4381,9 @@ window.modelRenderer = {
     setSignsVisible: function(visible) {
         const show = visible !== false;
         this._signsVisible = show;
-
-        const apply = function(entity) {
-            if (!entity || !entity.billboard) return;
-            try { entity.billboard.show = show; } catch (e) { /* scene already gone */ }
-        };
-
-        if (this._poiSigns) {
-            this._poiSigns.forEach(function(entry) {
-                if (entry && entry.sessionId === this._session3dId) apply(entry.entity);
-            }, this);
-        }
-        if (this._houseNumberIndex) {
-            this._houseNumberIndex.forEach(function(bucket) {
-                (bucket || []).forEach(function(placed) {
-                    if (placed && placed.sessionId === this._session3dId) apply(placed.entity);
-                }, this);
-            }, this);
-        }
+        // Turning signs back on must not resurrect the ones that belong to
+        // another storey, so the floor filter is re-applied here too.
+        this.setActiveLevelSignVisibility(this.activeIndoorLevel);
 
         const scene = window.ol3d && window.ol3d.getCesiumScene && window.ol3d.getCesiumScene();
         if (scene && scene.requestRender) scene.requestRender();
@@ -4297,8 +4438,7 @@ window.modelRenderer = {
         const entity = dataSource.entities.add({
             id: `poi-sign-${getFeatureKey(feature)}`,
             position: Cesium.Cartesian3.fromDegrees(
-                lonLat[0], lonLat[1],
-                sampleGroundElevation(lonLat[0], lonLat[1]) + (config.heightMeters || 4.4)
+                lonLat[0], lonLat[1], poiSignHeightMeters(feature, lonLat)
             ),
             billboard: {
                 image: image.dataUrl,
@@ -4315,12 +4455,20 @@ window.modelRenderer = {
                 // anchored on (or inside) its own building's footprint still
                 // shows in front of that wall.
                 eyeOffset: new Cesium.Cartesian3(0, 0, -(config.depthOffsetMeters || 4.0)),
-                // Same single switch as the house-number plaques.
-                show: this._signsVisible !== false
+                // Same single switch as the house-number plaques, plus the
+                // floor filter: a sign placed while another level is being
+                // viewed must come in hidden.
+                show: this._signsVisible !== false &&
+                    featureMatchesIndoorLevel(feature, this.activeIndoorLevel) === true
             }
         });
         entity._olFeature = feature;
-        this._poiSigns.set(feature, { entity: entity, layer: layer, sessionId: this._session3dId });
+        this._poiSigns.set(feature, {
+            entity: entity, layer: layer, sessionId: this._session3dId,
+            // Anchor, so the level filter can re-seat the plaque on its
+            // own floor once the indoors are known.
+            lonLat: lonLat
+        });
         if (debugConfig.enabled) {
             console.log('🏷️ POI sign placed: ' + info.name + ' (' + info.tag + ')');
         }

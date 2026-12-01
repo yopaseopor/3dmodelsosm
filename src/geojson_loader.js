@@ -117,6 +117,20 @@ class GeoJSONLoader {
     constructor() {
         this.loadedLayers = new Map(); // Store loaded GeoJSON layers
         this.layerCounter = 0;
+        // Loaded layers are the biggest live object graphs in the app. They are
+        // reported to the central budget manager by source size and feature
+        // count, so the panel can show what each file really occupies and how
+        // many features it is made of. No evictor: a layer has no sensible LRU
+        // — it is either loaded or removed by the user.
+        this.layerBudget = window.resourceBudget && window.resourceBudget.account
+            ? window.resourceBudget.account('geojsonLayers', {
+                label: 'GeoJSON layers',
+                unit: 'layers',
+                budgetBytes: 192 * 1024 * 1024,
+                note: 'source size; the parsed features are larger',
+                priority: 120
+            })
+            : null;
         // Loaded surfaces stay deliberately light: the polygons are context,
         // not the subject, so the basemap must remain readable underneath.
         // The same alpha reaches 3D (the plain renderer reads the OL fill).
@@ -249,6 +263,12 @@ class GeoJSONLoader {
             };
             
             this.loadedLayers.set(layerId, layerInfo);
+            if (this.layerBudget) {
+                this.layerBudget.set(layerId, file.size || 0, {
+                    features: featureCount,
+                    name: layerName
+                });
+            }
             
             // Add layer to map
             if (window.map) {
@@ -830,6 +850,7 @@ class GeoJSONLoader {
         }
         
         this.loadedLayers.delete(layerId);
+        if (this.layerBudget) this.layerBudget.remove(layerId);
         console.log(`📍 GeoJSON layer "${layerInfo.name}" removed`);
         return true;
     }
@@ -993,6 +1014,7 @@ class GeoJSONLoader {
         
         const count = this.loadedLayers.size;
         this.loadedLayers.clear();
+        if (this.layerBudget) this.layerBudget.clear();
         console.log(`📍 Cleared ${count} GeoJSON layers with model cleanup`);
     }
 
