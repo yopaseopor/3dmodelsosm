@@ -3546,6 +3546,18 @@ window.modelRenderer = {
         const isCrossingTexture = textureName.toLowerCase().includes('i_crossing.png') ||
                                 textureName.toLowerCase().includes('crossing');
         const isParkingTexture = textureName.toLowerCase().includes('i_parking');
+        const isPlatformArea = textureName.toLowerCase().includes('platform') ||
+            textureTags.railway === 'platform' ||
+            textureTags.highway === 'platform' ||
+            textureTags['public_transport'] === 'platform';
+
+        // `railway=platform` (a station platform, drawn with the platform
+        // model) is the one platform that has a track to align with:
+        // `public_transport=platform` areas are bus/tram platforms and already
+        // take their bearing from the street below.
+        const isRailwayPlatformArea = isPlatformArea && (
+            textureTags.railway === 'platform' || /platform.*\.glb$/i.test(textureName)
+        );
 
         if (modelRendererTexLog()) console.log(`🖼️ isCrossingTexture: ${isCrossingTexture}`);
 
@@ -3584,6 +3596,67 @@ window.modelRenderer = {
 
         try {
             const layers = this.getAllMapLayers(window.map.getLayers().getArray());
+
+            // Railway platforms stand beside their track, so the track is what
+            // gives them their direction. The generic scan below cannot do that
+            // job: it only accepts ways within 10 m of the polygon and then
+            // picks the closest one, so a platform whose front is along a street
+            // took the street's bearing, and one with no way matched at all fell
+            // through to rotation 0 — i.e. every model facing north. Look for the
+            // railway way directly instead, ignoring the adjacency margin, and
+            // only if no track is loaded (yet) fall back to the platform's own
+            // long axis, which also runs along the rails.
+            if (isRailwayPlatformArea) {
+                let bestTrack = null;
+                layers.forEach((layer) => {
+                    if (!layer.getSource || typeof layer.getSource !== 'function') return;
+                    const source = layer.getSource();
+                    if (!source || !source.getFeatures) return;
+
+                    source.getFeatures().forEach((feature) => {
+                        if (!feature.get || feature.get('railway') === undefined) return;
+                        // The platform polygon itself is a railway feature too.
+                        if (feature.get('railway') === 'platform') return;
+                        const geometry = feature.getGeometry();
+                        if (!geometry || (geometry.getType() !== 'LineString' && geometry.getType() !== 'MultiLineString')) {
+                            return;
+                        }
+                        const coords = geometry.getType() === 'LineString'
+                            ? geometry.getCoordinates()
+                            : geometry.getCoordinates().flat();
+                        const lonLatCoords = coords.map(coord =>
+                            ol.proj.transform(coord, window.map.getView().getProjection(), 'EPSG:4326')
+                        );
+
+                        for (let i = 0; i < lonLatCoords.length - 1; i++) {
+                            const start = lonLatCoords[i];
+                            const end = lonLatCoords[i + 1];
+                            const bearing = this.calculateSegmentBearing(start, end);
+                            if (bearing === null) continue;
+                            const distance = this.lineSegmentDistanceToPolygonMeters([start, end], polygonCoordinates);
+                            if (distance > 100) continue;
+                            if (!bestTrack || distance < bestTrack.distance - 0.001) {
+                                bestTrack = { distance, bearing };
+                            }
+                        }
+                    });
+                });
+
+                if (bestTrack) {
+                    if (modelRendererTexLog()) console.log(`🖼️ railway platform: track °=${(bestTrack.bearing * 180 / Math.PI).toFixed(1)} d=${bestTrack.distance.toFixed(1)}m`);
+                    return -bestTrack.bearing;
+                }
+
+                const axisRotation = this.calculateCrossingTextureRotation(
+                    polygonCoordinates,
+                    textureName
+                );
+                if (axisRotation !== null) {
+                    if (modelRendererTexLog()) console.log(`🖼️ railway platform: no track in view, long axis °=${(axisRotation * 180 / Math.PI).toFixed(1)}`);
+                    return axisRotation;
+                }
+            }
+
             const nearbyWays = [];
 
             if (modelRendererTexLog()) console.log(`🖼️ scanning ${layers.length} layers for ways`);

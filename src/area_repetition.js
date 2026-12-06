@@ -477,15 +477,7 @@ const areaRepetitionConfigs = [
         description: 'Playground'
     },
 
-    // Amenity areas
-    {
-        tags: ['railway=platform'],
-        model: 'w_public_transport_platform.glb',
-        config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] },
-        spacing: 1.0,
-        maxModels: 3000,
-        description: 'Railway platform model'
-    },
+
     {
         tags: ['public_transport=platform'],
         model: 'i_railway_platform.jpg',
@@ -641,8 +633,20 @@ function generateAreaRepetitions(coordinates, tags, holes = []) {
     // Shader tiles work only for image textures stretched over a single polygon.
     const needsPolygonTexture = isImageFile || tags['manhole'] === 'drain';
 
+    // A railway platform is a surface with platform models standing on it, so
+    // the same polygon gets BOTH a draped texture (repetition 0) and the model
+    // grid (repetitions 1..N) — the renderer walks every repetition on its own,
+    // so this needs no renderer change. Without it the platform area was left
+    // bare: `railway=platform` matches the model entry, and a model config alone
+    // never drapes anything over the polygon. The bus side has the texture
+    // because it maps to an image file and takes the return below.
+    const platformSurfaceModel = modelFilename === 'w_public_transport_platform.glb'
+        ? 'i_railway_platform.jpg'
+        : null;
+    let platformSurfaceRepetition = null;
+
     // For image files OR manhole=drain, return single polygon object instead of grid points
-    if (needsPolygonTexture || tags['manhole'] === 'drain') {
+    if (needsPolygonTexture || tags['manhole'] === 'drain' || platformSurfaceModel) {
         if (areaRepetitionDebugConfig.enabled) console.log(`🏞️ Using single polygon texture approach for ${modelFilename}`);
         
         // Calculate texture rotation based on nearby ways
@@ -656,11 +660,13 @@ function generateAreaRepetitions(coordinates, tags, holes = []) {
             console.log(`🏞️ Texture rotation: ${(textureRotation * 180 / Math.PI).toFixed(1)}° ${modelFilename}`);
         }
         
-        return [{
+        const textureRepetition = {
             type: 'polygon_texture',
             polygonCoordinates: coordinates,
             polygonHoles: holes,
-            model: tags['manhole'] === 'drain' ? 'i_manhole_drain.jpg' : modelFilename,
+            model: tags['manhole'] === 'drain'
+                ? 'i_manhole_drain.jpg'
+                : (platformSurfaceModel || modelFilename),
             spacing: config.spacing,
             rotation: textureRotation,
             textureRepeatCount: config.textureRepeatCount,
@@ -669,7 +675,11 @@ function generateAreaRepetitions(coordinates, tags, holes = []) {
                 : 0,
             scale: config.config.scale,
             renderOrder: getAreaRenderOrder(tags, config)
-        }];
+        };
+
+        // Platforms also keep their models on top of the surface.
+        if (!platformSurfaceModel) return [textureRepetition];
+        platformSurfaceRepetition = textureRepetition;
     }
 
     // For 3D models, use the original grid-based approach
@@ -780,6 +790,12 @@ function generateAreaRepetitions(coordinates, tags, holes = []) {
 
     if (areaRepetitionDebugConfig.enabled && areaRepetitionDebugConfig.logGeneration) {
         console.log(`🏞️ Generated ${repetitions.length} repetitions (${modelCount} checked)`);
+    }
+
+    // Platform: texture first, so it is repetition 0 (the renderer keys off
+    // `repetition_0_type === 'polygon_texture'`), then the platform models.
+    if (platformSurfaceRepetition) {
+        return [platformSurfaceRepetition].concat(repetitions);
     }
     return repetitions;
 }

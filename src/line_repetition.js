@@ -46,15 +46,10 @@
         { tags: ['barrier=fence', 'fence_type=railing'], model: 'w_barrier_fence_type_railing.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=fence', 'fence_type=wood'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=fence', 'fence_type=metal'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
-        { tags: ['barrier=fence', 'fence_type=chain_link'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+        { tags: ['barrier=fence', 'fence_type=chain_link'], model: 'w_fence_type_chain_link.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=fence', 'fence_type=wire'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=fence', 'fence_type=pole'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=fence'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
-        { tags: ['fence_type=wood'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
-        { tags: ['fence_type=metal'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
-        { tags: ['fence_type=chain_link'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
-        { tags: ['fence_type=wire'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
-        { tags: ['fence_type=pole'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=wall', 'material=brick'], geojson: 'limit_molivent', model: 'w_barrier_fence_wood.gltf', config: { scale: { tag: 'height', type: 'number', default: 1 }, heightOffset: 0.0, rotation: [0, 0, 0] } },
 		{ tags: ['barrier=wall', 'material=brick'], model: 'w_barrier_wall_material_brick.glb', config: { scale: { tag: 'height', type: 'number', default: 1 }, heightOffset: 0.0, rotation: [0, 0, 0] } },
 		{ tags: ['barrier=wall'], model: 'w_barrier_wall.glb', config: { scale: { tag: 'height', type: 'number', default: 1 }, heightOffset: 0.0, rotation: [0, 0, 0] } },
@@ -63,6 +58,7 @@
         { tags: ['highway=footway'], model: 'w_highway_footway.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, -Math.PI / 4, 0] } },
         { tags: ['footway=sidewalk'], model: 'w_highway_footway.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, -Math.PI / 4, 0] } },
         { tags: ['highway=residential'], model: 'w_highway_residential.gltf', config: { scale: 3.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+		{ tags: ['highway=steps', 'handrail=yes'], model: 'w_handrail_yes.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
 		{ tags: ['highway=steps', 'conveying'], model: 'w_highway_steps_conveying.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['highway=steps'], model: 'w_highway_steps.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['highway=motorway'], model: 'w_highway_residential.gltf', config: { scale: 6.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
@@ -168,11 +164,11 @@
                         },
             metal: {
                 interval: 0.25, sideOffset: 0, maxModels: 800, postHeight: 1.8,
-                postWidth: 0.08, description: 'Metal fence posts'
+                postWidth: 0.08, heightOffset: 0, description: 'Metal fence posts'
             },
             chain_link: {
-                interval: 0.3, sideOffset: 0, maxModels: 300, postHeight: 2.0,
-                postWidth: 0.05, description: 'Chain link fence posts'
+                interval: 3, sideOffset: 0, maxModels: 300, postHeight: 2.0,
+                postWidth: 0.1, heightOffset: 0, description: 'Chain link fence posts'
             },
             pole: {
                 interval: 0.2, sideOffset: 0, maxModels: 5000, postHeight: 1.0,
