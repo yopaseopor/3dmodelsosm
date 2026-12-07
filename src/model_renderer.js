@@ -81,6 +81,16 @@ const DEFAULT_RENDER_ORDER = {
 
 const renderOrderConfig = Object.assign({}, DEFAULT_RENDER_ORDER);
 const RENDER_ORDER_GROUPS = ['pointModels', 'doors', 'lineRepetitions', 'areaRepetitions'];
+
+// Ways a parking row can be parallel to. A bay tagged parking=lane/street_side
+// belongs to the carriageway it sits on, so the street itself is a valid
+// reference for its texture rotation — the nearest kerb is not always the right
+// one (a kerb on the next street can be nearer than this street's carriageway
+// and point tens of degrees away).
+const PARKING_ROW_HIGHWAYS = [
+    'motorway', 'trunk', 'primary', 'secondary', 'tertiary',
+    'unclassified', 'residential', 'service', 'living_street', 'pedestrian'
+];
 window.renderOrderConfig = renderOrderConfig;
 
 // Scratch vectors: the nudge runs once per rendered frame, so it must not
@@ -3697,10 +3707,18 @@ window.modelRenderer = {
                 sourceWays = footwayWays;
             }
             if (isParkingTexture) {
+                // A parking row runs parallel to the STREET it is parked on, not to
+                // whatever kerb happens to be nearest: kerb lines carry rounded
+                // corner arcs, and one 0.5 m sliver of such an arc (206 deg) rotated
+                // a whole 18 m parallel row 49 deg off its own street. Prefer a
+                // carriageway — the street itself — and use kerbs only when no
+                // street way is in range.
+                const streetWays = nearbyWays.filter(f => f.get && PARKING_ROW_HIGHWAYS.includes(f.get('highway')));
                 const kerbWays = nearbyWays.filter(f => f.get && f.get('barrier') === 'kerb');
-                if (kerbWays.length > 0) {
-                    if (modelRendererTexLog()) console.log(`🖼️ parking: using ${kerbWays.length} kerb way(s)`);
-                    sourceWays = kerbWays;
+                const rowWays = streetWays.length ? streetWays : kerbWays;
+                if (rowWays.length > 0) {
+                    if (modelRendererTexLog()) console.log(`🖼️ parking: using ${rowWays.length} street way(s)`);
+                    sourceWays = rowWays;
                 }
             }
 
@@ -3729,6 +3747,7 @@ window.modelRenderer = {
             // Pick the closest relevant way segment instead of averaging many ways.
             // Averaging can cancel out opposite directions and default texture to north.
             let bestSegment = null;
+            const segmentCandidates = [];
             sourceWays.forEach((feature, index) => {
                 const geometry = feature.getGeometry();
                 const coords = geometry.getType() === 'LineString' ?
@@ -3754,18 +3773,49 @@ window.modelRenderer = {
 
                     if (segmentBearing === null) continue;
 
-                    if (!bestSegment ||
-                        segmentDistance < bestSegment.distance - 0.001 ||
-                        (Math.abs(segmentDistance - bestSegment.distance) < 0.001 && segmentLength > bestSegment.length)) {
-                        bestSegment = {
-                            distance: segmentDistance,
-                            length: segmentLength,
-                            bearing: segmentBearing,
-                            wayIndex: index
-                        };
-                    }
+                    segmentCandidates.push({
+                        distance: segmentDistance,
+                        length: segmentLength,
+                        bearing: segmentBearing,
+                        wayIndex: index
+                    });
                 }
             });
+
+            // Closest segment, but never a degenerate one: for parking, a 0.5 m
+            // stub of a rounded kerb corner must not outvote the 20 m kerb or
+            // street alongside the row. Among the segments within 3 m of the
+            // closest, keep the longest.
+            //
+            // Length alone is not enough: at a bend the SAME street continues in
+            // another direction, and a 77 m stretch of it passed 2.35 m from the
+            // tip of a 38 m bay whose own road ran 59 deg only 1.38 m away, so
+            // "longest" picked the bend and drew the row 47 deg across the
+            // street. A bay is mapped along the street it is parked on, so its
+            // own long edge is the direction to match: when segments run that
+            // way, only those may win.
+            if (isParkingTexture && segmentCandidates.length) {
+                const rowAxis = this.getPolygonLongAxisBearing(polygonCoordinates);
+                let pool = segmentCandidates;
+                if (rowAxis !== null) {
+                    const aligned = segmentCandidates.filter(c =>
+                        this.bearingDifference(c.bearing, rowAxis) <= Math.PI / 9
+                    );
+                    if (aligned.length) pool = aligned;
+                }
+                let minDistance = Infinity;
+                for (const candidate of pool) {
+                    if (candidate.distance < minDistance) minDistance = candidate.distance;
+                }
+                bestSegment = pool
+                    .filter(c => c.distance <= minDistance + 3)
+                    .reduce((a, b) => (b.length > a.length ? b : a));
+            } else {
+                bestSegment = segmentCandidates.reduce((a, b) => (
+                    !a || b.distance < a.distance - 0.001 ||
+                    (Math.abs(b.distance - a.distance) < 0.001 && b.length > a.length) ? b : a
+                ), null);
+            }
 
             if (!bestSegment) {
                 if (modelRendererTexLog()) console.log(`🖼️ no best segment → 0`);
@@ -4148,6 +4198,38 @@ window.modelRenderer = {
         const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
         const bearing = Math.atan2(y, x);
         return (bearing + 2 * Math.PI) % (2 * Math.PI);
+    },
+
+    /**
+     * Bearing of the polygon's longest edge: the direction the area runs.
+     * A parking row is mapped along its street, so this is the direction a
+     * segment must match.
+     * @returns {number|null} Bearing in radians, or null if it cannot be computed
+     */
+    getPolygonLongAxisBearing: function(polygonCoordinates) {
+        if (!polygonCoordinates || polygonCoordinates.length < 2) return null;
+
+        let longest = 0;
+        let axis = null;
+        for (let i = 0; i < polygonCoordinates.length - 1; i++) {
+            const bearing = this.calculateSegmentBearing(polygonCoordinates[i], polygonCoordinates[i + 1]);
+            if (bearing === null) continue;
+            const length = this.haversineDistance(polygonCoordinates[i], polygonCoordinates[i + 1]);
+            if (length > longest) {
+                longest = length;
+                axis = bearing;
+            }
+        }
+        return axis;
+    },
+
+    /**
+     * Smallest angle between two bearings, ignoring the direction of travel.
+     * @returns {number} Angle in radians, 0 to PI/2
+     */
+    bearingDifference: function(a, b) {
+        const raw = Math.abs(a - b) % Math.PI;
+        return Math.min(raw, Math.PI - raw);
     },
 
     /**

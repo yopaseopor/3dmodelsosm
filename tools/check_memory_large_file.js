@@ -557,6 +557,97 @@ check('parking texture follows a nearby kerb and keeps its original aspect', () 
     eq(material.uniforms.tileSizeMeters.y, 2, 'parking tile aspect ratio was not preserved');
 });
 
+check('a parking row follows its own street, not a nearer-looking kerb on another one', () => {
+    const { renderer, stubs } = loadRenderer();
+    // Bay 25 m long (east-west) and 2.2 m deep, parked along a street that runs
+    // 0.5 m south of it. The only kerb in range belongs to a north-south street
+    // 2.2 m north and must NOT win: that is the rendered-diagonal defect seen on
+    // the delivery and fee:residents zones, whose own street runs 337 deg while
+    // the nearest kerb runs 105 deg.
+    const polygon = [
+        [0, 0],
+        [0.0003, 0],
+        [0.0003, 0.00002],
+        [0, 0.00002],
+        [0, 0]
+    ];
+    const way = (tags, coordinates) => ({
+        get(key) { return tags[key]; },
+        getGeometry() {
+            return {
+                getType: () => 'LineString',
+                getCoordinates: () => coordinates
+            };
+        }
+    });
+    const street = way({ highway: 'residential' }, [[0, -0.000005], [0.0003, -0.000005]]);
+    const kerb = way({ barrier: 'kerb' }, [[0.00015, 0.00004], [0.00015, 0.0004]]);
+    stubs.windowStub.map.getLayers = () => ({
+        getArray: () => [{
+            getSource: () => ({ getFeatures: () => [kerb, street] })
+        }]
+    });
+
+    const rotation = renderer.calculateTextureRotation(polygon, 'i_parking.png', { amenity: 'parking' });
+    // -bearing of the east-west street; the kerb would have given ~0.
+    assert(Math.abs(rotation + Math.PI / 2) < 0.02,
+        'parking rotation followed the off-axis kerb instead of the nearer street: ' + rotation);
+});
+
+check('a parking row follows the stretch of its street alongside it, not a longer one past a bend', () => {
+    const { renderer, stubs } = loadRenderer();
+    // Measured on pont_sota_via at 41.21765,1.72251: a 38 m parallel bay along a
+    // street running 59 deg. The same street continues past a bend at 106 deg and
+    // that 77 m stretch passes 2.35 m from the bay's tip, while the 41 m stretch
+    // alongside the bay is only 1.38 m away. "Longest within 3 m of the closest"
+    // took the bend and drew the row 47 deg across its own street.
+    // Per-degree metres at the latitude the coordinates sit on, otherwise the
+    // synthetic bay is skewed and its bearings are not the ones written here.
+    const LAT0 = 41.2176;
+    const LON0 = 1.7225;
+    const mPerDegLat = 111058.8;
+    const mPerDegLon = 83870;
+    const rad = deg => deg * Math.PI / 180;
+    const pt = (east, north) => [LON0 + east / mPerDegLon, LAT0 + north / mPerDegLat];
+    const along = a => [Math.sin(rad(59)) * a, Math.cos(rad(59)) * a];
+    const perp = a => [Math.cos(rad(59)) * a, -Math.sin(rad(59)) * a];
+    const corner = (s, o) => {
+        const a = along(s);
+        const p = perp(o);
+        return pt(a[0] + p[0], a[1] + p[1]);
+    };
+    const polygon = [corner(0, 0), corner(38, 0), corner(38, 2), corner(0, 2), corner(0, 0)];
+
+    const way = (tags, coordinates) => ({
+        get(key) { return tags[key]; },
+        getGeometry() {
+            return {
+                getType: () => 'LineString',
+                getCoordinates: () => coordinates
+            };
+        }
+    });
+    // Alongside the bay: 48 m long, 1.4 m away.
+    const alongside = way({ highway: 'residential' }, [corner(-5, -1.4), corner(43, -1.4)]);
+    // The same street past the bend: 77 m long, 2.3 m from the bay's tip.
+    const bendStart = corner(40.3, 0);
+    const bendEnd = [
+        bendStart[0] + Math.sin(rad(106)) * 77 / mPerDegLon,
+        bendStart[1] + Math.cos(rad(106)) * 77 / mPerDegLat
+    ];
+    const bend = way({ highway: 'residential' }, [bendStart, bendEnd]);
+    stubs.windowStub.map.getLayers = () => ({
+        getArray: () => [{
+            getSource: () => ({ getFeatures: () => [bend, alongside] })
+        }]
+    });
+
+    const rotation = renderer.calculateTextureRotation(polygon, 'i_parking.png', { amenity: 'parking' });
+    assert(Math.abs(rotation + rad(59)) < 0.02,
+        'parking row followed the longer stretch past the bend instead of the one alongside it: '
+        + (rotation * 180 / Math.PI).toFixed(1) + ' deg');
+});
+
 check('area texture orientation offsets are configurable per tag mapping', () => {
     const { renderer, sandbox, stubs } = loadRenderer();
     vm.runInContext(fs.readFileSync(path.join(SRC, 'area_repetition.js'), 'utf8'),

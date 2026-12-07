@@ -134,12 +134,117 @@ const areaRepetitionConfigs = [
         spacing: 1, // 3 meter spacing for parking
         maxModels: 3000,
         description: 'Motorcycle parking areas'
-     },
+                    },
+
+    // Amenity areas
+    {
+        tags: ['amenity=parking', 'orientation=diagonal', 'fee:residents=no'],
+        model: 'i_parking_lane_residents_fee_no.jpg',
+        config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        textureRotationOffsetDegrees: 135,
+        spacing: 1, // 3 meter spacing for parking
+        maxModels: 3000,
+        description: 'Parking areas'
+      },
+
+    // Amenity areas
+    {
+        tags: ['amenity=parking', 'orientation=parallel', 'fee:residents=no'],
+        model: 'i_parking_lane_residents_fee_no.jpg',
+		render_order: 2,
+        config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        textureRotationOffsetDegrees: 90,
+        spacing: 1, // 3 meter spacing for parking
+        maxModels: 3000,
+        description: 'Parking areas'
+           },
+
+    // Amenity areas
+    {
+        tags: ['amenity=parking', 'orientation=perpendicular', 'fee:residents=no'],
+        model: 'i_parking_lane_residents_fee_no.jpg',
+		render_order: 2,
+        config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        textureRotationOffsetDegrees: 0,
+        spacing: 1, // 3 meter spacing for parking
+        maxModels: 3000,
+        description: 'Parking areas'
+          },
+
+    // Amenity areas
+    {
+        tags: ['amenity=parking', 'orientation=diagonal', 'fee:residents=yes'],
+        model: 'i_parking_lane_residents_fee_yes.jpg',
+        config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        textureRotationOffsetDegrees: 135,
+        spacing: 1, // 3 meter spacing for parking
+        maxModels: 3000,
+        description: 'Parking areas'
+      },
+
+    // Amenity areas
+    {
+        tags: ['amenity=parking', 'orientation=parallel', 'fee:residents=yes'],
+        model: 'i_parking_lane_residents_fee_yes.jpg',
+		render_order: 2,
+        config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        textureRotationOffsetDegrees: 90,
+        spacing: 1, // 3 meter spacing for parking
+        maxModels: 3000,
+        description: 'Parking areas'
+           },
+
+    // Amenity areas
+    {
+        tags: ['amenity=parking', 'orientation=perpendicular', 'fee:residents=yes'],
+        model: 'i_parking_lane_residents_fee_yes.jpg',
+		render_order: 2,
+        config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        textureRotationOffsetDegrees: 0,
+        spacing: 1, // 3 meter spacing for parking
+        maxModels: 3000,
+        description: 'Parking areas'
+          },
+
+    // Amenity areas
+    {
+        tags: ['amenity=parking', 'orientation=diagonal', 'fee:conditional=*'],
+        model: 'i_parking_lane_fee_yes.jpg',
+        config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        textureRotationOffsetDegrees: 135,
+        spacing: 1, // 3 meter spacing for parking
+        maxModels: 3000,
+        description: 'Parking areas'
+      },
+
+    // Amenity areas
+    {
+        tags: ['amenity=parking', 'orientation=parallel', 'fee:conditional=*'],
+        model: 'i_parking_lane_fee_yes.jpg',
+		render_order: 2,
+        config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        textureRotationOffsetDegrees: 90,
+        spacing: 1, // 3 meter spacing for parking
+        maxModels: 3000,
+        description: 'Parking areas'
+           },
+
+    // Amenity areas
+    {
+        tags: ['amenity=parking', 'orientation=perpendicular', 'fee:conditional=*'],
+        model: 'i_parking_lane_fee_yes.jpg',
+		render_order: 2,
+        config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        textureRotationOffsetDegrees: 0,
+        spacing: 1, // 3 meter spacing for parking
+        maxModels: 3000,
+        description: 'Parking areas'
+          },
 
     // Amenity areas
     {
         tags: ['amenity=parking', 'orientation=diagonal'],
-        model: 'i_parking_diagonal.jpg',
+        model: 'i_parking.jpg',
         config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
         textureRotationOffsetDegrees: 45,
         spacing: 1, // 3 meter spacing for parking
@@ -157,7 +262,19 @@ const areaRepetitionConfigs = [
         spacing: 1, // 3 meter spacing for parking
         maxModels: 3000,
         description: 'Parking areas'
-     },
+      },
+
+    // Amenity areas
+    {
+        tags: ['amenity=parking', 'orientation=perpendicular'],
+        model: 'i_parking.jpg',
+		render_order: 2,
+        config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        textureRotationOffsetDegrees: 0,
+        spacing: 1, // 3 meter spacing for parking
+        maxModels: 3000,
+        description: 'Parking areas'
+          },
 
     // Disabled parking spaces are tagged BOTH amenity=parking_space AND
     // parking_space=disabled in OSM. The config matcher returns the FIRST
@@ -169,7 +286,7 @@ const areaRepetitionConfigs = [
         tags: ['parking_space=disabled'],
         model: 'i_parking_space_disabled.jpg',
         config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
-        textureRotationOffsetDegrees: 180,
+        textureRotationOffsetDegrees: 0,
 		textureRepeatCount: 1,
         spacing: 1,
         maxModels: 3000,
@@ -198,7 +315,7 @@ const areaRepetitionConfigs = [
     // Amenity areas
     {
         tags: ['amenity=parking'],
-        model: 'i_parking.png',
+        model: 'i_parking_empty.jpg',
         config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] },
         textureRotationOffsetDegrees: 90,
         spacing: 1, // 3 meter spacing for parking

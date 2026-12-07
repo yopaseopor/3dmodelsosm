@@ -622,10 +622,20 @@ class AreaTextureManager {
                 );
             }
             if (isParkingTexture) {
+                // A parking row runs parallel to the STREET it is parked on, not to
+                // whatever kerb is nearest: kerb lines carry rounded corner arcs,
+                // and one 0.5 m sliver of an arc rotated a whole parallel row 49 deg
+                // off its own street. Prefer a carriageway, kerbs last.
+                const parkingRowHighways = [
+                    'motorway', 'trunk', 'primary', 'secondary', 'tertiary',
+                    'unclassified', 'residential', 'service', 'living_street', 'pedestrian'
+                ];
+                const streetWays = nearbyWays.filter(f => f.get && parkingRowHighways.includes(f.get('highway')));
                 const kerbWays = nearbyWays.filter(f => f.get && f.get('barrier') === 'kerb');
-                if (kerbWays.length > 0) {
-                    if (cesiumModelsVerbose()) console.log(`🎨 parking: ${kerbWays.length} kerb way(s)`);
-                    sourceWays = kerbWays;
+                const rowWays = streetWays.length ? streetWays : kerbWays;
+                if (rowWays.length > 0) {
+                    if (cesiumModelsVerbose()) console.log(`🎨 parking: ${rowWays.length} street way(s)`);
+                    sourceWays = rowWays;
                 }
             }
 
@@ -649,6 +659,7 @@ class AreaTextureManager {
             }
 
             let bestSegment = null;
+            const segmentCandidates = [];
             sourceWays.forEach((feature, index) => {
                 const geometry = feature.getGeometry();
                 const coords = geometry.getType() === 'LineString' ?
@@ -673,18 +684,41 @@ class AreaTextureManager {
 
                     if (segmentBearing === null) continue;
 
-                    if (!bestSegment ||
-                        segmentDistance < bestSegment.distance - 0.001 ||
-                        (Math.abs(segmentDistance - bestSegment.distance) < 0.001 && segmentLength > bestSegment.length)) {
-                        bestSegment = {
-                            distance: segmentDistance,
-                            length: segmentLength,
-                            bearing: segmentBearing,
-                            wayIndex: index
-                        };
-                    }
+                    segmentCandidates.push({
+                        distance: segmentDistance,
+                        length: segmentLength,
+                        bearing: segmentBearing,
+                        wayIndex: index
+                    });
                 }
             });
+
+            if (isParkingTexture && segmentCandidates.length) {
+                // Closest segment, but never a degenerate stub (see above), and
+                // only along the bay's own long axis: at a bend the same street
+                // continues at another angle and a long stretch of it passes
+                // near the bay's tip, outweighing the stretch alongside it.
+                const rowAxis = this.getPolygonLongAxisBearing(polygonCoordinates);
+                let pool = segmentCandidates;
+                if (rowAxis !== null) {
+                    const aligned = segmentCandidates.filter(c =>
+                        this.bearingDifference(c.bearing, rowAxis) <= Math.PI / 9
+                    );
+                    if (aligned.length) pool = aligned;
+                }
+                let minDistance = Infinity;
+                for (const candidate of pool) {
+                    if (candidate.distance < minDistance) minDistance = candidate.distance;
+                }
+                bestSegment = pool
+                    .filter(c => c.distance <= minDistance + 3)
+                    .reduce((a, b) => (b.length > a.length ? b : a));
+            } else {
+                bestSegment = segmentCandidates.reduce((a, b) => (
+                    !a || b.distance < a.distance - 0.001 ||
+                    (Math.abs(b.distance - a.distance) < 0.001 && b.length > a.length) ? b : a
+                ), null);
+            }
 
             if (!bestSegment) {
                 if (cesiumModelsVerbose()) console.log(`🎨 no segment → 0`);
@@ -984,6 +1018,38 @@ class AreaTextureManager {
         const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
         const bearing = Math.atan2(y, x);
         return (bearing + 2 * Math.PI) % (2 * Math.PI);
+    }
+
+    /**
+     * Bearing of the polygon's longest edge: the direction the area runs.
+     * A parking row is mapped along its street, so this is the direction a
+     * segment must match.
+     * @returns {number|null} Bearing in radians, or null if it cannot be computed
+     */
+    getPolygonLongAxisBearing(polygonCoordinates) {
+        if (!polygonCoordinates || polygonCoordinates.length < 2) return null;
+
+        let longest = 0;
+        let axis = null;
+        for (let i = 0; i < polygonCoordinates.length - 1; i++) {
+            const bearing = this.calculateSegmentBearing(polygonCoordinates[i], polygonCoordinates[i + 1]);
+            if (bearing === null) continue;
+            const length = this.haversineDistance(polygonCoordinates[i], polygonCoordinates[i + 1]);
+            if (length > longest) {
+                longest = length;
+                axis = bearing;
+            }
+        }
+        return axis;
+    }
+
+    /**
+     * Smallest angle between two bearings, ignoring the direction of travel.
+     * @returns {number} Angle in radians, 0 to PI/2
+     */
+    bearingDifference(a, b) {
+        const raw = Math.abs(a - b) % Math.PI;
+        return Math.min(raw, Math.PI - raw);
     }
 
     /**
