@@ -12,8 +12,8 @@
  *
  *   dynamic — attributions of the visible OpenLayers layers plus credits whose
  *             `active` flag is true (OSM data, 3DMR when enabled, 3D services).
- *   static  — every configured/source attribution and every registered credit,
- *             whether currently active or not.
+ *   static  — every configured/source attribution, every registered credit and
+ *             the bundled model/texture credits, whether currently active or not.
  *
  * Public API (also useful from the browser console):
  *   window.attributions.get('dynamic'|'static')
@@ -64,6 +64,14 @@
                     'rel="noopener">Cesium</a>',
                 active: function () { return is3D(); },
                 order: 30
+             },
+            {
+                id: '3dmr',
+                title: '3D models from 3dmr',
+                html: '3D models from 3dmr by <a href="https://www.3dmr.eu/" target="_blank" ' +
+                    'rel="noopener">3dmr</a>',
+                active: function () { return is3D(); },
+                order: 32
             },
             {
                 id: 'mapterhorn',
@@ -75,6 +83,193 @@
             }
         ]
     };
+
+    // -----------------------------------------------------------------------
+    // Asset credits
+    // -----------------------------------------------------------------------
+    // The models and textures in src/models are reworked copies (cleanup,
+    // re-scaling, new materials), but the originals are third-party works and
+    // their authors stay credited. Each entry is labelled with the OSM tag it
+    // renders. A credit is listed in both scopes but is only ACTIVE while at
+    // least one of its assets is in the scene, so the current-view marquee
+    // credits exactly what the view shows. Entries without an author are models
+    // made here.
+    function creditLink(url, label) {
+        return '<a href="' + url + '" target="_blank" rel="noopener">' + label + '</a>';
+    }
+
+    // Which of the credited assets are actually in the scene right now. The
+    // renderer keeps one entry per live primitive and every entry points back
+    // to its OL feature, whose `osm3dModel.uri` names the model file. Model
+    // names are compared without their .gltf/.glb/.bin extension because the
+    // same asset ships in more than one container.
+    function collectActiveAssets() {
+        var stems = Object.create(null);
+        var active = { stems: stems, hasTexture: false };
+        if (!is3D()) return active;
+
+        var renderer = typeof window !== 'undefined' ? window.modelRenderer : null;
+        var entries = renderer && renderer.loadedModels;
+        if (!entries || typeof entries.forEach !== 'function') return active;
+
+        entries.forEach(function (entry) {
+            if (!entry) return;
+            if (entry.kind === 'texture') active.hasTexture = true;
+
+            var feature = entry.feature;
+            if (!feature || typeof feature.get !== 'function') return;
+            var options = null;
+            try {
+                options = typeof window.getFeatureModelOptions === 'function'
+                    ? window.getFeatureModelOptions(feature)
+                    : feature.get(window.OSM3D_MODEL_PROPERTY || 'osm3dModel');
+            } catch (e) {
+                return;
+            }
+            var uri = options && options.uri;
+            if (!uri) return;
+            var name = String(uri).split('/').pop().split('?')[0];
+            stems[name.replace(/\.(?:gltf|glb|bin)$/i, '').toLowerCase()] = true;
+        });
+        return active;
+    }
+
+    function assetIsActive(credit, active) {
+        if (!credit || !active) return false;
+        if (credit.texture) return active.hasTexture;
+        var models = credit.models || [];
+        for (var i = 0; i < models.length; i++) {
+            if (active.stems[String(models[i]).toLowerCase()]) return true;
+        }
+        return false;
+    }
+
+    var ASSET_CREDITS = [
+        {
+            title: 'Surface textures',
+            texture: true,
+            html: 'Grass, mud, sand and snow ground textures created for 3DModelsOSM'
+                
+        },
+        {
+            title: 'Supermarket shelves',
+            html: 'Shelf texture from ' +
+                creditLink('https://commons.wikimedia.org/wiki/File:Supermarket_shelves.jpg', 'Supermarket shelves') +
+                ' by ' + creditLink('https://commons.wikimedia.org/wiki/User:FFswe', 'Frankie Fouganthin') +
+                ' (CC BY-SA 4.0, Wikimedia Commons)'
+        },
+        {
+            title: 'barrier=bollard',
+            models: ['w_barrier_bollard'],
+            html: '(modified) - Bollard model by ' +
+                creditLink('https://www.cgtrader.com/designers/lau-minet', 'Lau Minet') + ' (CGTrader)'
+        },
+        {
+            title: 'playground=swing',
+            models: ['w_playground_swing'],
+            html: '(modified) - Swing set model from ' +
+                creditLink('https://free3d.com/3d-model/childrenswingset-v1--747013.html', 'Free3D')
+        },
+        {
+            title: 'playground=slide',
+            models: ['w_playground_slide'],
+            html: '"(modified) - Slide" by ' + creditLink('https://skfb.ly/6WN79', 'InaweofGod') +
+                ' (CC BY 4.0)'
+        },
+        {
+            title: 'highway=traffic_signals',
+            models: ['w_highway_traffic_signals'],
+            html: '"(modified) - " traffic light by ' + creditLink('https://3dwarehouse.sketchup.com/model/7f70d143a006f3dba3dc3028bb956231/Traffic-lights', 'Carlos Folch') +
+                ' '
+        },
+        {
+            title: 'playground=springy',
+            models: ['w_playground_spring'],
+            html: '"(modified) - Classic Playground Spring Rider" by ' + creditLink('https://skfb.ly/psvFx', 'Cygnos') +
+                ' (CC BY 4.0)'
+        },
+        {
+            title: 'amenity=drinking_water',
+            models: ['w_amenity_drinking_water'],
+            html: '"(modified) - Palazzo Vecchio - Drinking Fountain (Scaniverse)" by ' +
+                creditLink('https://skfb.ly/pFMJQ', 'JFN') + ' (CC BY 4.0)'
+        },
+        {
+            title: 'barrier=fence',
+            models: ['w_barrier_fence_wood'],
+            html: '"(modified) - Garden with well environment" by ' + creditLink('https://skfb.ly/oFAWJ', 'pauazap') +
+                ' (CC BY 4.0)'
+        },
+        {
+            title: 'power=pole',
+            models: ['w_power_pole'],
+            html: '(modified) - Power pole model by ' + creditLink('https://free3d.com/user/kaos3d', 'kaos3d') +
+                ' (Free3D)'
+        },
+        {
+            title: 'power=tower',
+            models: ['w_power_tower'],
+            html: '"(modified) - Corset power transmission tower" by ' +
+                creditLink('https://blendswap.com/blend/25938', 'biwochan') + ' (Blend Swap, CC BY)'
+        },
+        {
+            title: 'highway=bus_stop',
+            models: ['w_highway_bus_stop', 'w_highway_bus_stop2'],
+            html: 'Bus stop model created for 3DModelsOSM'
+        },
+        {
+            title: 'highway=speed_camera',
+            models: ['w_highway_speed_camera'],
+            html: 'Speed camera model created for 3DModelsOSM'
+        },
+        {
+            title: 'highway=traffic_mirror',
+            html: 'Traffic mirror model created for 3DModelsOSM'
+        },
+        {
+            title: 'amenity=post_box',
+            models: ['w_amenity_post_box'],
+            html: '(modified) - Post box model by ' +
+                creditLink('https://www.cgtrader.com/designers/rishikeshp', 'rishikeshp') + ' (CGTrader)'
+        },
+        {
+            title: 'vending=parking_tickets',
+            models: ['w_vending_parking_tickets'],
+            html: '"(modified) - Day 087 Parking Meter" by ' +
+                creditLink('https://sketchfab.com/uttamg911', 'uttamg911') + ' (Sketchfab)'
+        },
+        {
+            title: 'railway=rail',
+            models: ['w_railway_rail'],
+            html: '(modified) - Rail track model by ' +
+                creditLink('https://www.cgtrader.com/designers/marcmons008', 'marcmons008') + ' (CGTrader)'
+        },
+        {
+            title: 'barrier=wall',
+            models: ['w_barrier_wall', 'w_barrier_wall_material_brick'],
+            html: 'Wall brick model by ' +
+                creditLink('https://www.cgtrader.com/designers/surya-vardhan', 'Surya Vardhan') + ' (CGTrader)'
+        },
+        {
+            title: 'barrier=guard_rail',
+            models: ['w_barrier_guard_rail', 'w_barrier_guard_rail_bridge'],
+            html: '"(modified) - Guard-rail" by ' + creditLink('https://skfb.ly/p88wB', 'giovax1') +
+                ' (CC BY 4.0) &middot; "Guardrails Protective fences Road Avenue" by ' +
+                creditLink('https://skfb.ly/oPMvo', 'Mehdi Shahsavan') + ' (CC BY 4.0)'
+        },
+        {
+            title: 'fence_type=chain_link',
+            models: ['w_fence_type_chain_link'],
+            html: '"(modified) - chainlink fence (tileable)" by ' +
+                creditLink('https://skfb.ly/pzQpC', 'ChoboiAssets') + ' (CC BY 4.0)'
+        },
+        {
+            title: 'taxon=Arecaceae',
+            models: ['w_taxon_arecaceae'],
+            html: '(modified) - Palm model by ' + creditLink('https://blendswap.com/profile/172191', 'Oliver MH') +
+                ' on ' + creditLink('https://blendswap.com/blend/17074', 'Blend Swap')
+        }
+    ];
 
     function is3D() {
         try {
@@ -208,6 +403,14 @@
             var credit = state.registered[id];
             if (!credit) return;
             add(credit.html, credit.title || id, entryIsActive(credit), credit.order);
+        });
+
+        // Third-party model and texture credits. Both scopes list them, but a
+        // credit is only active while its asset is in the scene, so the marquee
+        // names the authors of what the view actually shows.
+        var activeAssets = collectActiveAssets();
+        ASSET_CREDITS.forEach(function (credit) {
+            add(credit.html, credit.title, assetIsActive(credit, activeAssets), 40);
         });
 
         // OpenLayers sources: visible layers in dynamic mode, every configured
@@ -384,7 +587,7 @@
         if (state.note) {
             state.note.textContent = state.mode === MODE_STATIC
                 ? 'Every credit configured by the map and its data services.'
-                : 'Credits for the visible layers and active 3D services.';
+                : 'Credits for the visible layers, bundled models and active 3D services.';
         }
         updateModeButtons();
     }
@@ -599,6 +802,7 @@
         window.addEventListener('ol3dInitialized', scheduleRefresh);
         window.addEventListener('ol3dDestroyed', scheduleRefresh);
         window.addEventListener('mapterhornFlatGroundChanged', scheduleRefresh);
+        window.addEventListener('osm3d:modelsPlaced', scheduleRefresh);
         window.addEventListener('attributionsChanged', scheduleRefresh);
         window.addEventListener('resize', scheduleRefresh);
         window.addEventListener('load', scheduleRefresh);

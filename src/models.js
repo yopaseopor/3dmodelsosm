@@ -30,13 +30,23 @@ const nodeModelMappings = [
     { tags: ['amenity=drinking_water'], model: 'w_amenity_drinking_water.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },  // spout faces +X, so PI/2 turns it 90 deg right: the direction tag lands on the spout side
     { tags: ['amenity=post_box'], model: 'w_amenity_post_box.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Street lamp model for highway=street_lamp
     { tags: ['amenity=waste_basket'], model: 'w_amenity_waste_basket.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Bicycle parking model for amenity=bicycle_parking 
-    { tags: ['emergency=defibrillator'], model: 'w_emergency_defibrillator.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  
-	{ tags: ['door=hinged'], model: 'w_door_hinged.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },
-	{ tags: ['door=sliding'], model: 'w_door_sliding.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },
-	{ tags: ['door=revolving'], model: 'w_door_revolving.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },
-	{ tags: ['door=yes'], model: 'w_door_yes.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },
-	{ tags: ['entrance=garage'], model: 'w_entrance_garage.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },
-	{ tags: ['entrance=yes'], model: 'w_entrance_yes.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },
+    { tags: ['barrier=bollard'], model: 'w_barrier_bollard.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Tree model for natural=tree    
+	{ tags: ['emergency=defibrillator'], model: 'w_emergency_defibrillator.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  
+	// Doors and entrances sit INTO a wall: the panel has to be flush with the
+	// facade, so its thin axis (the panel normal) must end up PERPENDICULAR to
+	// the wall model_orientation.js finds (`against: 'building'`). rotation[1]
+	// is an OFFSET added to that wall bearing, and it depends on how each glb is
+	// authored. At offset 0 the model's +X runs ALONG the wall, the same as a
+	// line model repeated along a way (w_railway_rail.glb, 4.3 m long on X, lies
+	// along the track at 0). So a panel thin along X needs PI/2 to turn its thin
+	// axis across the facade, and a panel thin along Z needs 0. Pick the wrong
+	// one and the panel stands across the wall it is set in.
+	{ tags: ['door=hinged'], model: 'w_door_hinged.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },  // panel thin along X (0.20 m), 3 m wide on Z
+	{ tags: ['door=sliding'], model: 'w_door_sliding.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },  // panel thin along X
+	{ tags: ['door=revolving'], model: 'w_door_revolving.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },  // panel thin along X
+	{ tags: ['door=yes'], model: 'w_door_yes.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // panel thin along Z (0.21 m)
+	{ tags: ['entrance=garage'], model: 'w_entrance_garage.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },  // panel thin along X, 6 m wide on Z
+	{ tags: ['entrance=yes'], model: 'w_entrance_yes.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },  // panel thin along X
 	{ tags: ['highway=bus_stop'], model: 'w_highway_bus_stop.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Street lamp model for highway=street_lamp
     { tags: ['highway=elevator'], model: 'w_highway_elevator.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },
 	{ tags: ['highway=elevator'], model: 'w_highway_elevator.glb', geometryType: 'area', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },
@@ -49,7 +59,7 @@ const nodeModelMappings = [
     { tags: ['highway=traffic_signals', 'traffic_signals=pedestrian_crossing'], model: 'w_highway_traffic_signals_pedestrian.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Traffic signals model for pedestrian crossing
     { tags: ['highway=traffic_signals'], model: 'w_highway_traffic_signals.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Traffic signals model for highway=traffic_signals
     { tags: ['man_made=pole'], model: 'w_man_made_pole.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Tree model for natural=tree
-    	{ tags: ['natural=tree'], geojson: 'limit_molivent', model: 'w_highway_bus_stop.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Street lamp model for highway=street_lamp
+    	{ tags: ['natural=tree'], geojson: 'limit_molivent', model: 'w_natural_tree.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Street lamp model for highway=street_lamp
 	{ tags: ['natural=tree', 'taxon=Arecaceae'], model: 'w_taxon_arecaceae.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Tree model for natural=tree
 	{ tags: ['natural=tree'], model: 'w_natural_tree.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Tree model for natural=tree
     { tags: ['playground=slide'], model: 'w_playground_slide.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } }, // slide
@@ -58,7 +68,9 @@ const nodeModelMappings = [
 	{ tags: ['power=pole'], model: 'w_power_pole.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } }, // slide
 	{ tags: ['power=tower'], model: 'w_power_tower.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } }, // slide
 { tags: ['recycling:plastic=yes'], model: 'w_recycling_plastic_yes.glb', geometryType: 'point', config: { scale: 0.5, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Recycling container model for    
+{ tags: ['recycling:plastic_packaging=yes'], model: 'w_recycling_plastic_yes.glb', geometryType: 'point', config: { scale: 0.5, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Recycling container model for    
 { tags: ['recycling:glass=yes'], model: 'w_recycling_glass_yes.glb', geometryType: 'point', config: { scale: 0.5, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Recycling container model for    
+{ tags: ['recycling:glass_bottles=yes'], model: 'w_recycling_glass_yes.glb', geometryType: 'point', config: { scale: 0.5, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Recycling container model for    
 { tags: ['recycling:organic=yes'], model: 'w_recycling_organic_yes.glb', geometryType: 'point', config: { scale: 0.5, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Recycling container model for    
 { tags: ['recycling:waste=yes'], model: 'w_recycling_waste_yes.glb', geometryType: 'point', config: { scale: 0.5, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Recycling container model for    
 { tags: ['recycling:paper=yes'], model: 'w_recycling_paper_yes.glb', geometryType: 'point', config: { scale: 0.5, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Recycling container model for    
@@ -369,7 +381,12 @@ let mappingIndexes = new WeakMap();
 function buildMappingIndex(mappings) {
     const index = new Map();
     mappings.forEach((mapping, order) => {
-        const [key, value] = String(mapping.tags[0]).split('=');
+        // A tag written without "=" (`conveying`) means "the key exists", the
+        // same rule model_orientation.js tagsMatch uses, so it indexes as a
+        // wildcard instead of under the value `undefined`.
+        const parts = String(mapping.tags[0]).split('=');
+        const key = parts[0];
+        const value = parts.length > 1 ? parts[1] : '*';
         let byValue = index.get(key);
         if (!byValue) {
             byValue = new Map();
@@ -519,12 +536,19 @@ function findTagMapping(mappings, tags, lonLat = null, areaPrefixFallback = fals
     candidates.sort((a, b) => a.order - b.order);
 
     const matchesTags = (mapping) => mapping.tags.every(tag => {
-        const [key, value] = tag.split('=');
+        const parts = String(tag).split('=');
+        const key = parts[0];
+        // No "=" (`conveying`, `addr:housenumber`): the key must be present,
+        // whatever its value. `undefined === undefined` used to make those
+        // entries match every feature that did NOT have the key, so
+        // highway=steps alone picked up the conveying (escalator) model.
+        const hasValue = parts.length > 1;
+        const value = hasValue ? parts[1] : null;
         let tagValue = tags[key];
         if (tagValue === undefined && areaPrefixFallback && key.startsWith('area:') && tags.area === 'yes') {
             tagValue = tags[key.slice(5)];
         }
-        return value === '*' ? tagValue !== undefined : tagValue === value;
+        return !hasValue || value === '*' ? tagValue !== undefined : tagValue === value;
     });
 
     // A `geojson` entry is active only inside its polygon; it is checked first
@@ -640,6 +664,27 @@ glbAABB['w_stroke_solid.glb'] = {x:0.9129, y:0.0097, z:0.1518};
 glbAABB['w_traffic_sign_ES_R2.glb'] = {x:0.5372, y:0.0832, z:0.5119};
 glbAABB['w_vending_parking_tickets.glb'] = {x:0.6737, y:1.7358, z:0.7008};
 
+// Real height (+Y of the glb) of the door and entrance panels, measured from
+// the shipped files with their node transforms applied. Only models whose
+// authored size does not fit a building storey need an entry: these panels
+// are 4.0-4.5 m tall while an indoor room is 2.7 m high, so a door on level 2
+// reached 10 m and stood through the slab of level 3. An unknown model returns
+// null and is left at its authored size.
+const modelHeights = {
+    'w_door_hinged.glb': 4.00,
+    'w_door_sliding.glb': 4.40,
+    'w_door_revolving.glb': 4.48,
+    'w_door_yes.glb': 4.00,
+    'w_entrance_garage.glb': 4.00,
+    'w_entrance_yes.glb': 4.00
+};
+
+/** Height of a point model in metres (+Y of the glb), or null when unknown. */
+function getModelHeight(filename) {
+    const height = modelHeights[filename];
+    return typeof height === 'number' && height > 0 ? height : null;
+}
+
 /**
  * Get the largest real-world dimension of a GLB model in meters.
  * Uses pre-computed mesh bounds × node scale from the GLB file.
@@ -667,7 +712,8 @@ window.models = {
     resolveBearing,
     calculateBearing,
     isLineStringClosed,
-    getModelMaxDimension
+    getModelMaxDimension,
+    getModelHeight
 };
 
 // Start the zone geojson loads once the other mapping lists exist; features

@@ -68,7 +68,13 @@
          * The default: any real street, ranked so a road always beats a
          * footpath, a kerb, a fence or a watercourse no matter which is nearer.
          */
-        street: null      // handled by STREET_PRIORITY below
+        street: null,     // handled by STREET_PRIORITY below
+        /**
+         * Building footprints: the walls a door or an entrance is set into.
+         * A footprint is not a street — only rules that ask for it see it
+         * (see isBuildingTags); everything else keeps ignoring buildings.
+         */
+        building: null    // handled by isBuildingTags
     };
 
     // Higher wins when several classes are within range. Only used to rank
@@ -84,6 +90,20 @@
     // THE RULES — edit these
     // ---------------------------------------------------------------------
     const RULES = [
+        // --- doors and entrances: set INTO a wall, so the wall decides ------
+        // The nearest street is not the facade. An entrance on the side of a
+        // corner building, in a courtyard or on a party wall has nothing to do
+        // with the avenue it happens to be closest to, and turning it along
+        // that street stood the panel ACROSS its own wall. `against: 'building'`
+        // takes the direction of the nearest footprint edge instead (the door
+        // node lies on that edge), so the panel ends up flush with the facade.
+        { tags: ['entrance=garage'], facing: 'along', against: 'building' },
+        { tags: ['entrance=yes'], facing: 'along', against: 'building' },
+        { tags: ['door=hinged'], facing: 'along', against: 'building' },
+        { tags: ['door=sliding'], facing: 'along', against: 'building' },
+        { tags: ['door=revolving'], facing: 'along', against: 'building' },
+        { tags: ['door=yes'], facing: 'along', against: 'building' },
+
         // --- street lamps: belong to the road, and must face it -----------
         { tags: ['highway=street_lamp', 'lamp_mount=straight_mast'],
           facing: 'toward', against: 'carriageway' },
@@ -171,6 +191,9 @@
 
     const DEFAULT_RULE = { facing: 'along', against: 'street' };
 
+    /** How far a door may be from the wall it is set in, in metres. */
+    const BUILDING_WALL_RADIUS = 5;
+
     // ---------------------------------------------------------------------
     // Rule lookup
     // ---------------------------------------------------------------------
@@ -227,7 +250,17 @@
         return { facing: DEFAULT_RULE.facing, against: DEFAULT_RULE.against };
     }
 
+    /** Building footprints (and building parts) — walls, not ways to stand beside. */
+    function isBuildingTags(tags) {
+        return !!(tags && (tags.building || tags['building:part']));
+    }
+
     function wayMatchesClass(tags, className) {
+        // A door asks for the wall by name; a footprint must never answer a
+        // rule about streets, or every bench under a facade would turn along
+        // the building instead of along its street.
+        if (className === 'building') return isBuildingTags(tags);
+        if (isBuildingTags(tags)) return false;
         const spec = WAY_CLASSES[className];
         if (spec === null || spec === undefined) return true;   // 'street': any way
         const specs = Array.isArray(spec) ? spec : [spec];
@@ -240,6 +273,10 @@
 
     function wayPriority(tags) {
         if (!tags) return 10;
+        // A wall outranks every street: `against: 'building'` already excludes
+        // streets, and this keeps a footprint above anything else that might
+        // ever be let into that class (a building:part sharing the footprint).
+        if (isBuildingTags(tags)) return 120;
         const highway = tags['highway'];
         if (highway === 'footway') {
             if (tags['footway'] === 'sidewalk') return 88;
@@ -351,21 +388,37 @@
             if (!feature || seen.has(feature)) continue;
             seen.add(feature);
             const geometry = feature.getGeometry ? feature.getGeometry() : null;
-            if (!geometry || geometry.getType() !== 'LineString') continue;
-            const raw = geometry.getCoordinates();
-            if (!raw || raw.length < 2) continue;
-
+            if (!geometry || typeof geometry.getType !== 'function') continue;
             const tags = feature.getProperties ? feature.getProperties() : {};
-            const coords = raw.map(c => ol.proj.transform(c, projection, 'EPSG:4326'));
-            let length = 0;
-            for (let i = 0; i < coords.length - 1; i++) length += segmentLength(coords[i], coords[i + 1]);
-            index.push({
-                feature, tags, coords, length,
-                priority: wayPriority(tags),
-                direction: wayDirection(coords),
-                samples: sampleWay(coords, 8),
-                flip: false, representative: -1
-            });
+            const type = geometry.getType();
+
+            // A building footprint is a closed line: its outer ring is the wall
+            // a door is set in, so `against: 'building'` has something to find.
+            // Inner rings (courtyards) are walls too, but a door node lies on
+            // the outermost one, which is the edge that matters here.
+            const lines = [];
+            if (type === 'LineString') {
+                lines.push(geometry.getCoordinates());
+            } else if ((type === 'Polygon' || type === 'MultiPolygon') && isBuildingTags(tags)) {
+                const polygons = type === 'Polygon' ? [geometry.getCoordinates()] : geometry.getCoordinates();
+                for (const polygon of polygons) {
+                    if (polygon && polygon[0] && polygon[0].length >= 2) lines.push(polygon[0]);
+                }
+            }
+
+            for (const raw of lines) {
+                if (!raw || raw.length < 2) continue;
+                const coords = raw.map(c => ol.proj.transform(c, projection, 'EPSG:4326'));
+                let length = 0;
+                for (let i = 0; i < coords.length - 1; i++) length += segmentLength(coords[i], coords[i + 1]);
+                index.push({
+                    feature, tags, coords, length,
+                    priority: wayPriority(tags),
+                    direction: wayDirection(coords),
+                    samples: sampleWay(coords, 8),
+                    flip: false, representative: -1
+                });
+            }
         }
 
         // Collapse ways that are the same street into one entry.
@@ -565,13 +618,25 @@
         if (!pointLonLat || !allFeatures || !allFeatures.length) return null;
         const facing = opts.facing || 'along';
         if (facing === 'none') return null;
-        const radius = opts.radius || 25;                 // metres
+        // A door node sits ON its building outline (0-3 m in practice). Past
+        // BUILDING_WALL_RADIUS the "nearest wall" belongs to a NEIGHBOUR, and
+        // turning the panel along it stood the door ACROSS its own facade: an
+        // entrance=garage at Carrer d'Olerdola 4, whose building is missing
+        // from the file, took the wall of a block 12.5 m away instead of the
+        // street it opens onto. Streets keep the wider 25 m radius.
+        const radius = opts.radius ||
+            (opts.against === 'building' ? BUILDING_WALL_RADIUS : 25);
+        // No usable wall: a door keeps the street heading instead of no
+        // heading at all.
+        const fallbackToStreet = () => opts.against === 'building'
+            ? bearingFor(pointLonLat, allFeatures, Object.assign({}, opts, { against: 'street' }))
+            : null;
         const index = getIndex(allFeatures, 3);
-        if (!index.length) return null;
+        if (!index.length) return fallbackToStreet();
 
         // Only ways near the model can win, so never scan the whole layer.
         const candidatesPool = nearbyWays(index, pointLonLat, radius);
-        if (!candidatesPool.length) return null;
+        if (!candidatesPool.length) return fallbackToStreet();
 
         // One entry per distinct street; distance is the minimum over all of
         // that street's ways, never the representative's alone.
@@ -603,13 +668,13 @@
                 entry.bearing = bearing;
             }
         }
-        if (!byStreet.size) return null;
+        if (!byStreet.size) return fallbackToStreet();
 
         const candidates = [];
         for (const entry of byStreet.values()) {
             if (entry.distance <= radius) candidates.push(entry);
         }
-        if (!candidates.length) return null;
+        if (!candidates.length) return fallbackToStreet();
 
         const top = candidates.reduce((m, c) => Math.max(m, c.way.priority), 0);
         const tier = candidates.filter(c => c.way.priority === top);
@@ -620,7 +685,7 @@
 
     window.modelOrientation = {
         RULES, WAY_CLASSES, DEFAULT_RULE,
-        resolveRule, wayMatchesClass, wayPriority,
+        resolveRule, wayMatchesClass, wayPriority, isBuildingTags,
         hasDirectionTag,
         bearingFor
     };

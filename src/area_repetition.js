@@ -82,6 +82,17 @@ const areaRepetitionConfigs = [
         maxModels: 10000,
         description: 'Residential street areas'
     },*/
+
+    // Amenity areas
+    {
+        tags: ['surface=ground'],
+        model: 'i_ground.jpg',
+        config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        textureRotationOffsetDegrees: 90,
+        spacing: 1, // 3 meter spacing for parking
+        maxModels: 3000,
+        description: 'ground'
+    },
     {
         tags: ['area:barrier=kerb'],
         model: 'i_kerb.jpg',
@@ -285,6 +296,7 @@ const areaRepetitionConfigs = [
     {
         tags: ['parking_space=disabled'],
         model: 'i_parking_space_disabled.jpg',
+		render_order: 3,
         config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
         textureRotationOffsetDegrees: 0,
 		textureRepeatCount: 1,
@@ -316,12 +328,13 @@ const areaRepetitionConfigs = [
     {
         tags: ['amenity=parking'],
         model: 'i_parking_empty.jpg',
+		render_order: 0.9,
         config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] },
         textureRotationOffsetDegrees: 90,
         spacing: 1, // 3 meter spacing for parking
         maxModels: 3000,
         description: 'Parking areas'
-    },
+    }, 
        {
         tags: ['area:highway=motorway'],
         model: 'i_asfalt.jpg',
@@ -464,7 +477,15 @@ const areaRepetitionConfigs = [
            spacing: 1.0,
            maxModels: 10000,
            description: 'Other area-tagged highways'
-    },
+        },
+    {
+        tags: ['barrier=hedge'],
+        model: 'w_barrier_hedge.glb',
+        config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        spacing: 0.5, // 1 meter spacing for area-tagged footways
+        maxModels: 5000,
+        description: 'Area-tagged kerb areas'
+     },
        {
         tags: ['highway=elevator'],
         model: 'w_highway_elevator.glb',
@@ -541,18 +562,6 @@ const areaRepetitionConfigs = [
 
     // Amenity areas
     {
-        tags: ['amenity=parking', 'orientation=parallel'],
-        model: 'i_parking.jpg',
-		render_order: 2,
-        config: { scale: 2.0, heightOffset: 0.0, rotation: [0, 0, 0] },
-        textureRotationOffsetDegrees: 90,
-        spacing: 1, // 3 meter spacing for parking
-        maxModels: 3000,
-        description: 'Parking areas'
-      },
-
-    // Amenity areas
-    {
         tags: ['road_marking=restriction'],
         model: 'i_road_marking_restriction.jpg',
 		render_order: 2,
@@ -573,6 +582,16 @@ const areaRepetitionConfigs = [
         spacing: 2,
         maxModels: 3000,
         description: 'Road restriction areas'
+    },
+
+    {
+        tags: ['amenity=fountain'],
+        model: 'i_aigua.jpg',
+		render_order: 2,
+        config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        spacing: 5.0,
+        maxModels: 1,
+        description: 'Fountain'
     },
 
     {

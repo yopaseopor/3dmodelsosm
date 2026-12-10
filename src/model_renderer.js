@@ -346,6 +346,13 @@ function featureMatchesIndoorLevel(feature, activeLevel) {
  * rather than a plaque. Level 0, negatives and untagged features keep
  * the normal height (0), so surface signs are untouched.
  *
+ * The same lift now seats indoor MODELS (doors, windows, POIs) on their
+ * floor instead of on the ground.
+ *
+ * `repeat_on` is used when `level` is absent: such an element exists on
+ * every floor of the list, and one model can stand on only one of them,
+ * so the floor being viewed wins, and the lowest listed floor otherwise.
+ *
  * @param {ol.Feature} feature
  * @param {Number[]} lonLat
  * @returns {Number} metres to add to the sign height
@@ -353,15 +360,116 @@ function featureMatchesIndoorLevel(feature, activeLevel) {
 function indoorLevelLiftMeters(feature, lonLat) {
     if (!feature || typeof feature.get !== 'function' || !lonLat) return 0;
     if (!window.indoor || typeof window.indoor.levelBaseFor !== 'function') return 0;
-    const levels = window.indoor.parseLevelList
-        ? window.indoor.parseLevelList(feature.get('level')) : null;
-    if (!levels || !levels.length) return 0;
-    const level = levels[0];
+    const level = indoorModelLevel(feature);
     if (!isFinite(level) || level <= 0) return 0;
     try {
         const base = window.indoor.levelBaseFor(lonLat, level);
         return isFinite(base) && base > 0 ? base : 0;
     } catch (e) { return 0; }
+}
+
+/**
+ * The floor a level-tagged feature must stand on right now.
+ *
+ * The floor being viewed wins when the feature exists on it (a
+ * `repeat_on=2-3` door exists on both), so a door shown with level 3 stands
+ * on level 3 and not one storey below the room it opens into. With no level
+ * selected, or a feature that is not on the selected one, the lowest listed
+ * floor is used. Returns null for features that carry no floor at all.
+ *
+ * @param {ol.Feature} feature
+ * @returns {Number|null}
+ */
+function indoorModelLevel(feature) {
+    if (!feature || typeof feature.get !== 'function') return null;
+    if (!window.indoor || typeof window.indoor.parseLevelList !== 'function') return null;
+    const levelTag = [feature.get('level'), feature.get('repeat_on')]
+        .find(value => value !== undefined && value !== null && value !== '');
+    if (levelTag === undefined) return null;
+    const levels = window.indoor.parseLevelList(levelTag);
+    if (!levels || !levels.length) return null;
+    const active = typeof window.indoor.getActiveLevel === 'function'
+        ? Number(window.indoor.getActiveLevel()) : NaN;
+    if (isFinite(active) && levels.indexOf(active) !== -1) return active;
+    return levels[0];
+}
+
+/**
+ * Move a placed model to the floor of the level being viewed.
+ *
+ * Models are placed once, when the layer loads. Showing one level then
+ * raises the rooms of that level, so a model left on its own floor sat one
+ * storey below a room that is repeated on several levels. Only the
+ * translation changes: rotation and terrain tilt stay as placed.
+ *
+ * @param {Object} entry loaded-model entry
+ * @param {String|Number|null} activeLevel
+ * @returns {Boolean} true when the model moved
+ */
+function seatEntryOnIndoorLevel(entry, activeLevel) {
+    if (!entry || !entry.model || !entry.model.modelMatrix) return false;
+    if (entry.isBridge || entry.isUnderBridge || entry.isTunnel) return false;
+    if (!window.indoor || typeof window.indoor.levelBaseFor !== 'function') return false;
+    const own = indoorModelLevel(entry.feature);
+    if (!isFinite(own) || own <= 0) return false;   // surface or no floor tag
+    const hasActive = activeLevel !== null && activeLevel !== undefined &&
+        String(activeLevel).trim() !== '';
+    const active = hasActive ? Number(activeLevel) : NaN;
+    // A feature that is not on the selected floor keeps its own floor.
+    if (hasActive && isFinite(active) && own !== active) return false;
+    const level = own;
+    const lon = entry.lon, lat = entry.lat;
+    if (typeof lon !== 'number' || typeof lat !== 'number') return false;
+    try {
+        const base = window.indoor.levelBaseFor([lon, lat], level);
+        if (!isFinite(base)) return false;
+        const raw = (entry.heightOffset !== undefined && entry.heightOffset !== null)
+            ? Number(entry.heightOffset) : 0;
+        const target = sampleGroundElevation(lon, lat) + raw + base;
+        const matrix = entry.model.modelMatrix;
+        const current = Cesium.Cartographic.fromCartesian(
+            Cesium.Matrix4.getTranslation(matrix, new Cesium.Cartesian3())).height;
+        if (!isFinite(current)) return false;
+        const delta = target - current;
+        if (Math.abs(delta) < 0.05) return false;
+        const up = Cesium.Ellipsoid.WGS84.geodeticSurfaceNormal(
+            Cesium.Cartesian3.fromDegrees(lon, lat), new Cesium.Cartesian3());
+        const move = Cesium.Matrix4.fromTranslation(
+            Cesium.Cartesian3.multiplyByScalar(up, delta, new Cesium.Cartesian3()));
+        entry.model.modelMatrix = Cesium.Matrix4.multiply(move, matrix, new Cesium.Matrix4());
+        return true;
+    } catch (e) { return false; }
+}
+
+/**
+ * Scale that makes an indoor model fit the storey it stands on.
+ *
+ * The rooms and walls of a level are drawn 2.7 m tall above its floor
+ * (indoor.ROOM_HEIGHT). The door panels are 4.0-4.5 m tall, so a door on
+ * level 2 (floor at 6 m) reached 10 m and its top stood through the slab of
+ * level 3: the model poked out of the room it belongs to. A model taller than
+ * the room is shrunk to the room height and keeps its bottom on the floor.
+ * Surface models (level 0, or no level tag at all) keep their authored size.
+ *
+ * @param {ol.Feature} feature
+ * @param {String} modelUrl
+ * @returns {Number} scale factor; 1 when nothing must change
+ */
+function indoorStoreyFitScale(feature, modelUrl) {
+    if (!feature || typeof feature.get !== 'function' || !modelUrl) return 1;
+    if (!window.indoor || typeof window.indoor.ROOM_HEIGHT !== 'number') return 1;
+    const levelTag = [feature.get('level'), feature.get('repeat_on')]
+        .find(value => value !== undefined && value !== null && value !== '');
+    if (levelTag === undefined) return 1;
+    const levels = window.indoor.parseLevelList
+        ? window.indoor.parseLevelList(levelTag) : null;
+    if (!levels || !levels.length || !(levels[0] > 0)) return 1;
+    const name = String(modelUrl).split('/').pop();
+    const real = window.models && typeof window.models.getModelHeight === 'function'
+        ? window.models.getModelHeight(name) : null;
+    if (!real) return 1;
+    const room = window.indoor.ROOM_HEIGHT;
+    return real > room ? room / real : 1;
 }
 
 /**
@@ -1673,6 +1781,9 @@ window.modelRenderer = {
         items.forEach(item => {
             if (item) item.show = visible;
         });
+        // The rooms of the viewed level rise to it; the model must rise with
+        // them, or a door repeated on two levels sits one storey too low.
+        if (visible) seatEntryOnIndoorLevel(entry, activeLevel);
     },
 
     /**
@@ -2617,6 +2728,15 @@ window.modelRenderer = {
         
         // Create model matrix for positioning BEFORE setting on model
         const heightOffset = feature.get('modelHeightOffset') || 0.0;
+        // Indoor models sit ON their floor. A door tagged `level=2` must stand
+        // two storeys up, not on the pavement: without this lift every indoor
+        // point model (doors, windows, POIs) was placed on the ground while
+        // the rooms around it rose with their levels. The base uses the same
+        // building and min_level convention indoor.js uses for the slabs.
+        const levelLift = indoorLevelLiftMeters(feature, lonLat);
+        // A model taller than the room it stands in is shrunk to the room
+        // height, so it stays inside that storey (see indoorStoreyFitScale).
+        const indoorScale = indoorStoreyFitScale(feature, modelUrl);
 
         // Bridge / layer awareness:
         // - Bridge ways: keep their models at one sampled terrain height so
@@ -2647,7 +2767,7 @@ window.modelRenderer = {
             terrainElevation = sampleGroundElevation(lonLat[0], lonLat[1]);
         }
         
-        const totalHeight = heightOffset + terrainElevation;
+        const totalHeight = heightOffset + levelLift + terrainElevation;
         let modelMatrix = Cesium.Transforms.eastNorthUpToFixedFrame(
             Cesium.Cartesian3.fromDegrees(lonLat[0], lonLat[1], totalHeight)
         );
@@ -2677,7 +2797,7 @@ window.modelRenderer = {
         
         // Update pooled model with ALL properties at once to prevent flashing
         pooledModel.model.modelMatrix = modelMatrix;
-        pooledModel.model.scale = model.scale || 1.0;
+        pooledModel.model.scale = (model.scale || 1.0) * indoorScale;
         // Keep the sampled height explicit. Cesium's ground clamp can snap a
         // way beneath a bridge onto the bridge surface.
         pooledModel.model.heightReference = Cesium.HeightReference.NONE;
@@ -5096,7 +5216,9 @@ window.modelRenderer = {
                     if (surface) surface.height = demHeight;
                     surfaceFeature.set('underBridgeSurfaces', surfaces);
                 }
-                const totalHeight = heightOffset + demHeight;
+                // Re-seat must keep the floor the model was given at placement.
+                const levelLift = indoorLevelLiftMeters(entry.feature, [lon, lat]);
+                const totalHeight = heightOffset + levelLift + demHeight;
 
                 const matrix = entry.model.modelMatrix;
                 const translation = Cesium.Matrix4.getColumn(matrix, 3, new Cesium.Cartesian4());

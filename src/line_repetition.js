@@ -40,9 +40,10 @@
     // Test: a footway inside the polygon repeats the cycleway model, one outside
     // keeps the footway model; a missing geojson keeps the default everywhere.
     const lineModelMappings = [
-        { tags: ['barrier=kerb'], model: 'w_barrier_kerb.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+
         { tags: ['road_markings=edge_line', 'stroke=solid'], model: 'w_stroke_solid.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['road_markings=lane_divider', 'stroke=dashed'], model: 'w_stroke_dashed.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+		{ tags: ['barrier=bollard'], model: 'w_barrier_bollard.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=fence', 'fence_type=railing'], model: 'w_barrier_fence_type_railing.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=fence', 'fence_type=wood'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=fence', 'fence_type=metal'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
@@ -50,7 +51,10 @@
         { tags: ['barrier=fence', 'fence_type=wire'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=fence', 'fence_type=pole'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=fence'], model: 'w_barrier_fence_wood.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
-        { tags: ['barrier=wall', 'material=brick'], geojson: 'limit_molivent', model: 'w_barrier_fence_wood.gltf', config: { scale: { tag: 'height', type: 'number', default: 1 }, heightOffset: 0.0, rotation: [0, 0, 0] } },
+		{ tags: ['barrier=hedge'], model: 'w_barrier_hedge.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+        { tags: ['barrier=kerb', 'kerb=lowered'], model: 'w_barrier_kerb_lowered.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+		{ tags: ['barrier=kerb'], model: 'w_barrier_kerb.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+		{ tags: ['barrier=wall', 'material=brick'], geojson: 'limit_molivent', model: 'w_barrier_fence_wood.gltf', config: { scale: { tag: 'height', type: 'number', default: 1 }, heightOffset: 0.0, rotation: [0, 0, 0] } },
 		{ tags: ['barrier=wall', 'material=brick'], model: 'w_barrier_wall_material_brick.glb', config: { scale: { tag: 'height', type: 'number', default: 1 }, heightOffset: 0.0, rotation: [0, 0, 0] } },
 		{ tags: ['barrier=wall'], model: 'w_barrier_wall.glb', config: { scale: { tag: 'height', type: 'number', default: 1 }, heightOffset: 0.0, rotation: [0, 0, 0] } },
 		{ tags: ['barrier=retaining_wall'], model: 'w_barrier_wall.glb', config: { scale: { tag: 'height', type: 'number', default: 1 }, heightOffset: 0.0, rotation: [0, 0, 0] } },
@@ -67,8 +71,9 @@
         { tags: ['highway=track'], model: 'w_highway_track.gltf', config: { scale: 6.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['natural=beach'], model: 'w_natural_beach.gltf', config: { scale: 12.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['natural=coastline'], model: 'w_natural_beach.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
-        { tags: ['railway=rail'], model: 'w_railway_rail.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
-        { tags: ['public_transport=platform'], model: 'w_public_transport_platform.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+        { tags: ['railway=miniature'], model: 'w_railway_rail.glb', config: { scale: 0.25, heightOffset: 0.0, rotation: [0, 0, 0] } },
+        { tags: ['railway=rail'], model: 'w_railway_rail.glb', config: { scale: 1, heightOffset: 0.0, rotation: [0, 0, 0] } },
+		{ tags: ['public_transport=platform'], model: 'w_public_transport_platform.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=guard_rail', 'bridge=yes'], model: 'w_barrier_guard_rail_bridge.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['barrier=guard_rail'], model: 'w_barrier_guard_rail.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['waterway=drain'], model: 'w_waterway_drain_intermittent.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
@@ -102,6 +107,7 @@
          },
         railway: {
             default: { interval: 5, sideOffset: 0, maxModels: 3500, rotationOffset: 0 },
+			miniature: { interval: 1, sideOffset: 0, maxModels: 3400, rotationOffset: 0 },
             rail: { interval: 4, sideOffset: 0, maxModels: 400, rotationOffset: 0 },
             light_rail: { interval: 4, sideOffset: 0, maxModels: 400, rotationOffset: 0 },
             tram: { interval: 4, sideOffset: 0, maxModels: 400, rotationOffset: 0 },
@@ -135,7 +141,11 @@
         },
         barrier: {
             default: { interval: 0.5, sideOffset: 0, maxModels: 500 },
-            fence: {
+			bollard: {
+                interval: 1, sideOffset: 0, maxModels: 5000, postHeight: 1.0,
+                postWidth: 0.1, heightOffset: 0
+            },
+			fence: {
                 interval: 0.2, sideOffset: 0, maxModels: 5000, postHeight: 1.0,
                 postWidth: 0.1, heightOffset: 0
             },
@@ -177,6 +187,18 @@
             wire: {
                 interval: 5.0, sideOffset: 0, maxModels: 200, postHeight: 1.2,
                 postWidth: 0.03, description: 'Wire fence posts'
+            }
+        },
+        kerb: {
+            default: { interval: 0.5, sideOffset: 0, maxModels: 500 },
+			lowered: {
+                interval: 0.1, sideOffset: 0, maxModels: 5000, postHeight: 1.0,
+                postWidth: 0.1, heightOffset: 0
+            },
+			fence: {
+                interval: 0.2, sideOffset: 0, maxModels: 5000, postHeight: 1.0,
+                postWidth: 0.1, heightOffset: 0
+           
             }
         },
         wall: {

@@ -936,6 +936,18 @@
                 #nav3d-controls #nav3d-pointer-toggle.nav3d-pointer-active {
                     background: #c8daf8;
                 }
+                #nav3d-controls #nav3d-panoramax-btn {
+                    border-color: #7b4bd8; color: #5b2fbf; font-weight: bold;
+                }
+                #nav3d-controls #nav3d-mapillary-btn {
+                    border-color: #0b9c50; color: #0a7d40; font-weight: bold;
+                }
+                #nav3d-controls #nav3d-panoramax-btn.nav3d-streetview-active {
+                    background: #e5d9fa; border-color: #7b4bd8;
+                }
+                #nav3d-controls #nav3d-mapillary-btn.nav3d-streetview-active {
+                    background: #ccf0db; border-color: #0b9c50;
+                }
                 #nav3d-controls .nav3d-pointer-setting {
                     display: grid; grid-template-columns: 58px auto; align-items: center;
                     gap: 2px; margin-top: 2px; font: 9px sans-serif; color: #444;
@@ -971,7 +983,8 @@
             <div class="nav3d-title" title="Drag to move">⠿ 3D navigation</div>
             <div class="nav3d-pointer-settings">
                 <div class="nav3d-actions">
-                    
+                    <button id="nav3d-panoramax-btn" type="button" aria-label="Panoramax" aria-pressed="false" title="Panoramax pictures, synced with the 3D view">P</button>
+                    <button id="nav3d-mapillary-btn" type="button" aria-label="Mapillary" aria-pressed="false" title="Mapillary pictures, synced with the 3D view">M</button>
                 </div>
                 <label class="nav3d-pointer-setting">
                     Mode
@@ -1093,6 +1106,34 @@
             setPointerActive(!pointerNav.active);
         });
         recoverView.addEventListener('click', recoverToSafeCamera);
+        // Street view: one button per provider, each one shows or hides its
+        // own window. Both stay synced with the 3D view.
+        const streetViewButtons = {
+            panoramax: panel.querySelector('#nav3d-panoramax-btn'),
+            mapillary: panel.querySelector('#nav3d-mapillary-btn')
+        };
+        Object.keys(streetViewButtons).forEach(function (id) {
+            const btn = streetViewButtons[id];
+            if (!btn) return;
+            btn.addEventListener('click', function (ev) {
+                ev.stopPropagation();
+                if (!window.streetView) {
+                    console.error('3D navigation: street view module is not loaded');
+                    return;
+                }
+                window.streetView.toggleWindow(id);
+            });
+        });
+        window.addEventListener('streetViewChanged', function (ev) {
+            const detail = (ev && ev.detail) || {};
+            Object.keys(streetViewButtons).forEach(function (id) {
+                const btn = streetViewButtons[id];
+                if (!btn) return;
+                const on = !!detail[id];
+                btn.classList.toggle('nav3d-streetview-active', on);
+                btn.setAttribute('aria-pressed', String(on));
+            });
+        });
         pointerMode.addEventListener('change', function () {
             const wasActive = pointerNav.active;
             if (wasActive) setPointerActive(false);
@@ -1302,6 +1343,7 @@
             panel.classList.remove('nav3d-visible');
             userHidden = false;
             stopNav();
+            // The street-view windows stay open in 2D on purpose.
         } else if (!userHidden) {
             // Entering 3D for the first time – auto-show the panel
             panel.classList.add('nav3d-visible');

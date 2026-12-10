@@ -1521,6 +1521,7 @@
     // Public API
     window.indoor = {
         LEVEL_HEIGHT: LEVEL_HEIGHT,
+        ROOM_HEIGHT: ROOM_HEIGHT,
         addIndoorVisuals: addIndoorVisuals,
         clearIndoorVisuals: clearIndoorVisuals,
         setIndoorVisible: setIndoorVisible,

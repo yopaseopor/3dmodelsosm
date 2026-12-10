@@ -586,7 +586,7 @@ geojson: './src/vng7_piscina.geojson',
 /*   abrir */							{
     group: 'Geojson',
     title: 'ES_CAT_VNG Zona Sant Joan Aigua',
-geojson: './src/sant_joan_aigua.geojson',
+geojson: './src/geojson/sant_joan_aigua.geojson',
     iconSrc: imgSrc + 'icones/maxspeed_empty.svg',
     iconStyle: 'background-color:rgba(255,255,255,0.4)',
     style: function (feature) {
@@ -637,7 +637,7 @@ geojson: './src/sant_joan_aigua.geojson',
 /*   abrir */							{
     group: 'Geojson',
     title: 'ES_CAT_VNG Zona Sant Joan',
-geojson: './src/vng5_area.geojson',
+geojson: './src/geojson/vng5_area.geojson',
     iconSrc: imgSrc + 'icones/maxspeed_empty.svg',
     iconStyle: 'background-color:rgba(255,255,255,0.4)',
     style: function (feature) {
@@ -688,7 +688,7 @@ geojson: './src/vng5_area.geojson',
 /*   abrir */							{
     group: 'Geojson',
     title: 'ES_CAT_VNG Ponts C-15',
-geojson: './src/tunnelbridgemotorway.geojson',
+geojson: './src/geojson/tunnelbridgemotorway.geojson',
     iconSrc: imgSrc + 'icones/maxspeed_empty.svg',
     iconStyle: 'background-color:rgba(255,255,255,0.4)',
     style: function (feature) {
@@ -739,7 +739,7 @@ geojson: './src/tunnelbridgemotorway.geojson',
 /*   abrir */							{
     group: 'Geojson',
     title: 'ES_CAT_BDN Planetes Llefià',
-geojson: './src/planetes_llefia.geojson',
+geojson: './src/geojson/planetes_llefia.geojson',
     iconSrc: imgSrc + 'icones/maxspeed_empty.svg',
     iconStyle: 'background-color:rgba(255,255,255,0.4)',
     style: function (feature) {
@@ -790,7 +790,7 @@ geojson: './src/planetes_llefia.geojson',
 /*   abrir */							{
     group: 'Geojson',
     title: 'ES_ARA_ZGZ Pedrola',
-geojson: './src/pedrola.geojson',
+geojson: './src/geojson/pedrola.geojson',
     iconSrc: imgSrc + 'icones/maxspeed_empty.svg',
     iconStyle: 'background-color:rgba(255,255,255,0.4)',
     style: function (feature) {
@@ -841,7 +841,7 @@ geojson: './src/pedrola.geojson',
 /*   abrir */							{
     group: 'Geojson',
     title: 'ES_CAT_StAnBa Sant Andreu de la Barca (Barri Catalunya)',
-geojson: './src/sab_catalunya.geojson',
+geojson: './src/geojson/sab_catalunya.geojson',
     iconSrc: imgSrc + 'icones/maxspeed_empty.svg',
     iconStyle: 'background-color:rgba(255,255,255,0.4)',
     style: function (feature) {
@@ -892,7 +892,7 @@ geojson: './src/sab_catalunya.geojson',
 /*   abrir */							{
     group: 'Geojson',
     title: 'ES_CAT_StAnBa Sant Andreu de la Barca',
-geojson: './src/sab_catalunya.geojson',
+geojson: './src/geojson/sab_catalunya.geojson',
     iconSrc: imgSrc + 'icones/maxspeed_empty.svg',
     iconStyle: 'background-color:rgba(255,255,255,0.4)',
     style: function (feature) {
@@ -943,7 +943,7 @@ geojson: './src/sab_catalunya.geojson',
 /*   abrir */							{
     group: 'Geojson',
     title: 'ES_CAT_VNG La Talaia (muntanya)',
-geojson: './src/talaia.geojson',
+geojson: './src/geojson/talaia.geojson',
     iconSrc: imgSrc + 'icones/maxspeed_empty.svg',
     iconStyle: 'background-color:rgba(255,255,255,0.4)',
     style: function (feature) {
@@ -994,7 +994,7 @@ geojson: './src/talaia.geojson',
 /*   abrir */							{
     group: 'Geojson',
     title: 'FR_PARIS Gare du Nord',
-geojson: './src/paris.geojson',
+geojson: './src/geojson/paris.geojson',
     iconSrc: imgSrc + 'icones/maxspeed_empty.svg',
     iconStyle: 'background-color:rgba(255,255,255,0.4)',
     style: function (feature) {
@@ -1046,7 +1046,7 @@ geojson: './src/paris.geojson',
 /*   abrir */							{
     group: 'Geojson',
     title: 'GE_BERLIN Hauptbahnhof',
-geojson: './src/berlin.geojson',
+geojson: './src/geojson/berlin.geojson',
     iconSrc: imgSrc + 'icones/maxspeed_empty.svg',
     iconStyle: 'background-color:rgba(255,255,255,0.4)',
     style: function (feature) {
