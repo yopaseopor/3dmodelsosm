@@ -272,6 +272,34 @@ function isUndergroundViewEnabled() {
         window.indoor.isUndergroundEnabled());
 }
 
+/** Category used by the 3D nav panel model list. */
+function modelVisibilityCategory(key, entry) {
+    if (!entry) return null;
+    if (entry.kind === 'model') return 'model';
+    if (entry.kind === 'repetition') {
+        return entry.orderGroup === 'areaRepetitions' ? 'area_repetition' : 'line_repetition';
+    }
+    if (entry.kind === 'texture') {
+        return typeof key === 'string' && key.indexOf('reptex_') === 0
+            ? 'area_repetition' : 'area_texture';
+    }
+    return null;
+}
+
+/** True when the entry's category (models, repetitions, textures) is switched off. */
+function isEntryCategoryHidden(entry) {
+    return !!(entry && entry.visibilityCategory && window.modelVisibility &&
+        typeof window.modelVisibility.isCategoryHidden === 'function' &&
+        window.modelVisibility.isCategoryHidden(entry.visibilityCategory));
+}
+
+/** True when the entry's model group is switched off in the model list. */
+function isEntryHidden(entry) {
+    return !!(entry && entry.visibilityGroup && window.modelVisibility &&
+        typeof window.modelVisibility.isGroupHidden === 'function' &&
+        window.modelVisibility.isGroupHidden(entry.visibilityGroup));
+}
+
 /**
  * Whether a feature belongs to the indoor level being viewed.
  *
@@ -487,6 +515,25 @@ function poiSignHeightMeters(feature, lonLat) {
 }
 
 /**
+ * The size a sign billboard must have, in the coordinates Cesium uses.
+ *
+ * A billboard of scale 0 is invisible and cannot be picked, and that is how a
+ * hidden sign is kept: Cesium DROPS a billboard whose `show` is false
+ * (BillboardVisualizer.returnPrimitive -> cluster.removeBillboard) and builds a
+ * new one on the way back. The new one has to load the sign image from its data
+ * URL again, and until that picture is ready it draws with no texture — a
+ * black sign. Keeping the billboard and its picture in place, only shrunk to 0,
+ * makes the sign come back exactly as it was, in the same frame.
+ */
+function signScaleFor(value, entity) {
+    if (typeof value === 'number' && value > 0) return value;
+    const current = entity && entity.billboard && entity.billboard.scale
+        ? entity.billboard.scale._value
+        : null;
+    return typeof current === 'number' && current > 0 ? current : 1;
+}
+
+/**
  * Check whether a feature has a positive OSM bridge value.
  * @param {ol.Feature} feature - OpenLayers feature with OSM tags as properties
  * @returns {boolean} True when the feature is tagged as a bridge
@@ -698,6 +745,27 @@ const HOUSE_NUMBER_CONFIG = {
  *
  * @returns {number} pixels to move the plaque up, 0 when there is no sign
  */
+/** On-screen sign width in pixels, including poiSigns.config.signScale. */
+function poiSignDisplayWidthPx() {
+    if (window.poiSigns && typeof window.poiSigns.getDisplayWidthPx === 'function') {
+        return window.poiSigns.getDisplayWidthPx();
+    }
+    const config = (window.poiSigns && window.poiSigns.config) || {};
+    return (config.displayWidthPx || 300) * (config.signScale || 1);
+}
+
+/**
+ * Cesium billboard scale for a sign image. It does not depend on the image
+ * width, so a minimal sign with a narrower image does not get bigger letters.
+ */
+function poiSignBillboardScale() {
+    if (window.poiSigns && typeof window.poiSigns.getBillboardScale === 'function') {
+        return window.poiSigns.getBillboardScale();
+    }
+    const config = (window.poiSigns && window.poiSigns.config) || {};
+    return Math.max(0.1, config.signScale || 1) / 3;
+}
+
 function houseNumberSignLiftPx(feature) {
     if (!window.poiSigns || typeof window.poiSigns.describe !== 'function' ||
         typeof window.poiSigns.buildImage !== 'function') {
@@ -707,8 +775,7 @@ function houseNumberSignLiftPx(feature) {
     if (!info) return 0;
     const image = window.poiSigns.buildImage(info);
     if (!image || !image.width || !image.height) return 0;
-    const config = window.poiSigns.config || {};
-    const signHeightPx = (config.displayWidthPx || 300) * image.height / image.width;
+    const signHeightPx = image.height * poiSignBillboardScale();
     return signHeightPx + HOUSE_NUMBER_CONFIG.signGapPx;
 }
 
@@ -1730,6 +1797,23 @@ window.modelRenderer = {
     /** Record a live primitive under `key`. Replaces any entry already there. */
     trackEntry: function(key, entry) {
         const previous = this.loadedModels.get(key);
+        if (!entry.visibilityCategory) entry.visibilityCategory = modelVisibilityCategory(key, entry);
+        if (window.modelVisibility && typeof window.modelVisibility.getEntryGroup === 'function') {
+            entry.visibilityGroup = window.modelVisibility.getEntryGroup(key, entry);
+        }
+        // Let the Object info popup show model / repetition details on click.
+        const entryInfo = {
+            key: String(key),
+            kind: entry.kind || 'model',
+            modelUrl: entry.modelUrl || '',
+            orderGroup: entry.orderGroup || ''
+        };
+        const pickedItems = entry.kind === 'texture'
+            ? (Array.isArray(entry.primitives) ? entry.primitives : [entry.primitives])
+            : [entry.model];
+        pickedItems.forEach(function (item) {
+            if (item) item._olEntryInfo = entryInfo;
+        });
         this._trackLive(previous ? (previous.kind || 'model') : null, entry.kind || 'model');
         this.loadedModels.set(key, entry);
         this.setUndergroundEntryVisibility(entry, isUndergroundViewEnabled());
@@ -1767,6 +1851,7 @@ window.modelRenderer = {
         let visible = this.activeOsmLayer !== null
             ? getOsmLayer(feature) === this.activeOsmLayer
             : underground === undergroundVisible;
+        if (isEntryCategoryHidden(entry) || isEntryHidden(entry)) visible = false;
         if (activeLevel !== null && activeLevel !== undefined && activeLevel !== '') {
             // Only what the tags put on this floor stays visible. A model
             // with no level information at all is surface scenery: before,
@@ -1801,16 +1886,26 @@ window.modelRenderer = {
      */
     setActiveLevelSignVisibility: function(activeLevel) {
         const signsShown = this._signsVisible !== false;
-        const apply = function(entity, feature, lonLat) {
+        // Read once: the loops below run plain callbacks, where `this` is not
+        // the renderer. `this._session3dId` in them read `window._session3dId`
+        // (undefined), so every house-number plaque was skipped and stayed
+        // visible for the whole session whatever the switch said.
+        const sessionId = this._session3dId;
+        const apply = function(entity, feature, lonLat, ownScale) {
             if (!entity || !entity.billboard) return;
             const onLevel = featureMatchesIndoorLevel(feature, activeLevel) === true;
-            try { entity.billboard.show = signsShown && onLevel; } catch (e) { /* scene already gone */ }
+            const shown = signsShown && onLevel;
+            // Hide with `scale`, never with `show`: see signScaleFor().
+            try {
+                entity.billboard.show = true;
+                entity.billboard.scale = shown ? signScaleFor(ownScale, entity) : 0;
+            } catch (e) { /* scene already gone */ }
             // Buildings register their min_level/max_level when the indoor
             // visuals are built, which happens after the first placement
             // sweep: re-seat the plaque now that its floor is known, so a
             // level-3 sign is drawn at level 3 instead of at pavement
             // height (where it used to sit inside the first floor slab).
-            if (onLevel && lonLat) {
+            if (shown && lonLat) {
                 try {
                     entity.position = Cesium.Cartesian3.fromDegrees(
                         lonLat[0], lonLat[1], poiSignHeightMeters(feature, lonLat));
@@ -1820,15 +1915,15 @@ window.modelRenderer = {
 
         if (this._poiSigns) {
             this._poiSigns.forEach(function(entry, feature) {
-                if (!entry || entry.sessionId !== this._session3dId) return;
-                apply(entry.entity, feature, entry.lonLat);
-            }, this);
+                if (!entry || entry.sessionId !== sessionId) return;
+                apply(entry.entity, feature, entry.lonLat, entry.scale);
+            });
         }
         if (this._houseNumberIndex) {
             this._houseNumberIndex.forEach(function(bucket) {
                 (bucket || []).forEach(function(placed) {
-                    if (!placed || placed.sessionId !== this._session3dId) return;
-                    apply(placed.entity, placed.feature);
+                    if (!placed || placed.sessionId !== sessionId) return;
+                    apply(placed.entity, placed.feature, null, placed.scale);
                 });
             });
         }
@@ -1844,6 +1939,19 @@ window.modelRenderer = {
             this.setActiveLevelEntryVisibility(entry, activeLevel);
         }, this);
         this.setActiveLevelSignVisibility(activeLevel);
+        const scene = window.ol3d && window.ol3d.getCesiumScene
+            ? window.ol3d.getCesiumScene()
+            : null;
+        if (scene && scene.requestRender) scene.requestRender();
+    },
+
+    /** Show or hide primitives by category (3D nav panel model list). */
+    applySourceVisibility: function() {
+        if (this.loadedModels) {
+            this.loadedModels.forEach(function(entry) {
+                this.setActiveLevelEntryVisibility(entry, this.activeIndoorLevel);
+            }, this);
+        }
         const scene = window.ol3d && window.ol3d.getCesiumScene
             ? window.ol3d.getCesiumScene()
             : null;
@@ -2022,6 +2130,9 @@ window.modelRenderer = {
         this.liveByKind = { model: 0, repetition: 0, texture: 0 };
         this.liveTotal = 0;
         publishPrimitiveCensus(0);
+        if (window.modelVisibility && typeof window.modelVisibility.resetGroups === 'function') {
+            window.modelVisibility.resetGroups();
+        }
     },
 
     /** Rebuild the census from loadedModels. Defensive: catches any drift. */
@@ -3023,6 +3134,7 @@ window.modelRenderer = {
                         primitives: created,
                         entityCollection: textureDataSource ? textureDataSource.entities : null,
                         feature: feature,
+                        modelUrl: imageUri,
                         isTunnel: isTunnelFeature(feature),
                         surfaceFeature: underBridgeFeature,
                         bridgeFeature: underBridgeFeature && bridgeAbove,
@@ -3362,6 +3474,7 @@ window.modelRenderer = {
                         primitives: areaEntity,
                         entityCollection: entityCollection,
                         feature: feature,
+                        modelUrl: model.uri,
                         isTunnel: isTunnel,
                         surfaceFeature: underBridgeFeature,
                         bridgeFeature: underBridge && underBridge.bridge,
@@ -4522,6 +4635,18 @@ window.modelRenderer = {
             dataSources.contains(previous)) {
             return previous;
         }
+        // Reuse a 'PlainResults' source that is already in the collection.
+        // Sign billboards live in this source, and a second source of the same
+        // name left the first one's billboards outside the rendered scene:
+        // no texture, so the sign draws black. Seen after a layer reload: the
+        // collection held six 'PlainResults' sources at once.
+        for (let i = 0; i < dataSources.length; i++) {
+            const existingSource = dataSources.get(i);
+            if (existingSource && existingSource.name === 'PlainResults') {
+                this._plainDataSource = existingSource;
+                return existingSource;
+            }
+        }
         const dataSource = new Cesium.CustomDataSource('PlainResults');
         dataSources.add(dataSource);
         this._plainDataSource = dataSource;
@@ -4576,13 +4701,17 @@ window.modelRenderer = {
             return true;
         }
 
+        const plaqueScale = HOUSE_NUMBER_CONFIG.scale;
+        const visibleNow = this._signsVisible !== false &&
+            featureMatchesIndoorLevel(feature, this.activeIndoorLevel) === true;
         const billboardOptions = {
             image: canvasDataUrl,
             // NONE, not CLAMP_TO_GROUND: clamping discards the height we
             // just computed and lays the plaque on the ground in front of
             // the door. A free position keeps it at door height.
             heightReference: Cesium.HeightReference.NONE,
-            scale: HOUSE_NUMBER_CONFIG.scale,
+            // Real size; 0 while hidden, so the plaque keeps its picture.
+            scale: visibleNow ? plaqueScale : 0,
             verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
             // Depth-tested against the models in the scene. Infinity drew the
             // plaque over every building; 0 lets an opaque model in front of
@@ -4594,10 +4723,9 @@ window.modelRenderer = {
             // footprint, i.e. exactly on the façade plane).
             eyeOffset: new Cesium.Cartesian3(0, 0, -HOUSE_NUMBER_CONFIG.depthOffsetMeters),
             // Signs and house numbers share one switch in the 3D nav panel, so
-            // one placed while they are hidden must come in hidden too — and
-            // so must one whose entrance is not on the floor being viewed.
-            show: this._signsVisible !== false &&
-                featureMatchesIndoorLevel(feature, this.activeIndoorLevel) === true
+            // one placed while they are hidden comes in hidden too. Always
+            // shown here: hiding is done with `scale` (see signScaleFor).
+            show: true
         };
         // Above the sign when the same feature is a POI, so the blue plaque
         // never covers the sign's emoji, name or description.
@@ -4623,7 +4751,9 @@ window.modelRenderer = {
             // billboard again, and so the plaque can be tested against the
             // floor it belongs to.
             entity: entity,
-            feature: feature
+            feature: feature,
+            // Real size, restored when the plaque is shown again.
+            scale: plaqueScale
         });
         this._houseNumberIndex.set(houseNumber, placedHere);
         if (debugConfig.enabled) {
@@ -4641,14 +4771,16 @@ window.modelRenderer = {
      * means POIs that also have a 3D model still get their sign.
      */
     // Signs and house numbers on/off, toggled from the 3D nav panel. Entities
-    // placed while hidden are created hidden (see the billboard `show`),
-    // so the flag has to be read at placement time as well.
+    // placed while hidden are created at scale 0 (see signScaleFor), so the
+    // flag has to be read at placement time as well.
     _signsVisible: true,
 
     /**
      * Show or hide every POI sign and house-number plaque in the scene.
-     * Cheap: billboards are only flagged, nothing is rebuilt or re-placed, and
-     * signs placed later inherit the flag.
+     * Cheap: billboards are only resized, nothing is rebuilt or re-placed, and
+     * signs placed later inherit the flag. Resizing keeps each sign's picture
+     * in place (see signScaleFor), so a sign comes back with its picture and
+     * not as a black rectangle.
      *
      * @param {Boolean} visible
      * @returns {Boolean} the state actually applied
@@ -4710,6 +4842,12 @@ window.modelRenderer = {
         if (!image) return false;
 
         const config = window.poiSigns.config || {};
+        // The real size of this sign. A sign placed while the switch is off,
+        // or while another storey is viewed, is created at scale 0 (invisible,
+        // unpickable) and gets this size back when it is shown.
+        const signScale = poiSignBillboardScale();
+        const visibleNow = this._signsVisible !== false &&
+            featureMatchesIndoorLevel(feature, this.activeIndoorLevel) === true;
         const entity = dataSource.entities.add({
             id: `poi-sign-${getFeatureKey(feature)}`,
             position: Cesium.Cartesian3.fromDegrees(
@@ -4720,7 +4858,7 @@ window.modelRenderer = {
                 // Free height, like the house-number plaque: clamping would
                 // lay the sign on the ground instead of at sign height.
                 heightReference: Cesium.HeightReference.NONE,
-                scale: (config.displayWidthPx || 300) / image.width,
+                scale: visibleNow ? signScale : 0,
                 verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
                 // Same as the house-number plaque: respect the depth buffer so
                 // a building in front of the POI hides the sign instead of
@@ -4730,11 +4868,10 @@ window.modelRenderer = {
                 // anchored on (or inside) its own building's footprint still
                 // shows in front of that wall.
                 eyeOffset: new Cesium.Cartesian3(0, 0, -(config.depthOffsetMeters || 4.0)),
-                // Same single switch as the house-number plaques, plus the
-                // floor filter: a sign placed while another level is being
-                // viewed must come in hidden.
-                show: this._signsVisible !== false &&
-                    featureMatchesIndoorLevel(feature, this.activeIndoorLevel) === true
+                // Always shown: hiding is done with `scale` (see
+                // signScaleFor), which keeps the picture and avoids the
+                // black sign Cesium draws while a re-shown image loads.
+                show: true
             }
         });
         entity._olFeature = feature;
@@ -4742,7 +4879,9 @@ window.modelRenderer = {
             entity: entity, layer: layer, sessionId: this._session3dId,
             // Anchor, so the level filter can re-seat the plaque on its
             // own floor once the indoors are known.
-            lonLat: lonLat
+            lonLat: lonLat,
+            // Real size, restored when the sign is shown again.
+            scale: signScale
         });
         if (debugConfig.enabled) {
             console.log('🏷️ POI sign placed: ' + info.name + ' (' + info.tag + ')');
@@ -4757,15 +4896,20 @@ window.modelRenderer = {
     refreshPoiSigns: function() {
         if (!this._poiSigns || !window.poiSigns) return;
         const config = window.poiSigns.config || {};
+        const self = this;
         this._poiSigns.forEach(function (entry, feature) {
-            if (!entry || entry.sessionId !== this._session3dId || !entry.entity) return;
+            if (!entry || entry.sessionId !== self._session3dId || !entry.entity) return;
             const info = window.poiSigns.describe(feature);
             if (!info) return;
             const image = window.poiSigns.buildImage(info);
             if (!image) return;
             try {
+                const signScale = poiSignBillboardScale();
+                const shown = self._signsVisible !== false &&
+                    featureMatchesIndoorLevel(feature, self.activeIndoorLevel) === true;
+                entry.scale = signScale;
                 entry.entity.billboard.image = image.dataUrl;
-                entry.entity.billboard.scale = (config.displayWidthPx || 300) / image.width;
+                entry.entity.billboard.scale = shown ? signScale : 0;
             } catch (e) { /* scene already gone */ }
         });
     },
@@ -4913,16 +5057,29 @@ window.modelRenderer = {
      */
     clearPlainResults: function() {
         const dataSource = this._plainDataSource;
+        // Every source of this name goes, not just the tracked one: the
+        // duplicates hold sign billboards of their own, and a left-over source
+        // kept a dead billboard that drew as a black rectangle.
+        try {
+            const ol3d = window.ol3d;
+            const collection = ol3d && typeof ol3d.getDataSources === 'function'
+                ? ol3d.getDataSources() : null;
+            if (collection && typeof collection.remove === 'function') {
+                for (let i = collection.length - 1; i >= 0; i--) {
+                    const source = collection.get(i);
+                    if (source && source.name === 'PlainResults') {
+                        if (source.entities && typeof source.entities.removeAll === 'function') {
+                            source.entities.removeAll();
+                        }
+                        collection.remove(source);
+                    }
+                }
+            }
+        } catch (e) { /* scene already gone */ }
         if (dataSource) {
             try {
                 if (dataSource.entities && typeof dataSource.entities.removeAll === 'function') {
                     dataSource.entities.removeAll();
-                }
-                const ol3d = window.ol3d;
-                const collection = ol3d && typeof ol3d.getDataSources === 'function'
-                    ? ol3d.getDataSources() : null;
-                if (collection && typeof collection.remove === 'function') {
-                    collection.remove(dataSource);
                 }
             } catch (e) { /* scene already gone */ }
         }

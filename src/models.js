@@ -27,8 +27,10 @@ const nodeModelMappings = [
     { tags: ['amenity=bench'], model: 'w_amenity_bench.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },  // seat faces +X, so PI/2 turns it 90 deg right: the direction tag lands on the seat side (fence behind)
     { tags: ['amenity=bicycle_parking'], model: 'w_amenity_bicycle_parking.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Bicycle parking model for amenity=bicycle_parking
     { tags: ['amenity=charging_station'], model: 'w_amenity_charging_station.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Charging_station
-    { tags: ['amenity=drinking_water'], model: 'w_amenity_drinking_water.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },  // spout faces +X, so PI/2 turns it 90 deg right: the direction tag lands on the spout side
-    { tags: ['amenity=post_box'], model: 'w_amenity_post_box.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Street lamp model for highway=street_lamp
+    { tags: ['amenity=drinking_water'], model: 'w_amenity_drinking_water.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, Math.PI / 2, 0] } },  // spout faces +X, so PI/2 turns it 90 deg right: the direction tag lands on the spout side 
+	{ tags: ['man_made=fuel_pump'], model: 'w_man_made_fuel_pump.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Charging_station
+	{ tags: ['man_made=fuel_pump'], model: 'w_man_made_fuel_pump.glb', geometryType: 'area', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Charging_station 
+	{ tags: ['amenity=post_box'], model: 'w_amenity_post_box.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Street lamp model for highway=street_lamp
     { tags: ['amenity=waste_basket'], model: 'w_amenity_waste_basket.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Bicycle parking model for amenity=bicycle_parking 
     { tags: ['barrier=bollard'], model: 'w_barrier_bollard.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Tree model for natural=tree    
 	{ tags: ['emergency=defibrillator'], model: 'w_emergency_defibrillator.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },  
@@ -74,6 +76,8 @@ const nodeModelMappings = [
 { tags: ['recycling:organic=yes'], model: 'w_recycling_organic_yes.glb', geometryType: 'point', config: { scale: 0.5, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Recycling container model for    
 { tags: ['recycling:waste=yes'], model: 'w_recycling_waste_yes.glb', geometryType: 'point', config: { scale: 0.5, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Recycling container model for    
 { tags: ['recycling:paper=yes'], model: 'w_recycling_paper_yes.glb', geometryType: 'point', config: { scale: 0.5, heightOffset: 0.0, rotation: [0, 0, 0] } },  // Recycling container model for    
+      { tags: ['advertising=totem'], model: 'w_advertising_totem.glb', geometryType: 'area', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } }, // slide
+	  { tags: ['advertising=totem'], model: 'w_advertising_totem.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } }, // slide
    { tags: ['vending=parking_tickets'], model: 'w_vending_parking_tickets.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } }, // slide
     { tags: ['traffic_sign=ES:R2'], model: 'w_traffic_sign_ES_R2.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } }, // Could use forest model
     { tags: ['traffic_sign=ES:R101'], model: 'w_traffic_sign_ES_R101.gltf', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } }, // Could use forest model
@@ -91,6 +95,15 @@ const nodeModelMappings = [
     { tags: ['addr:housenumber'], model: null, geometryType: 'point', config: { scale: 1.0, heightOffset: 1.6, rotation: [0, 0, 0], isHouseNumberLabel: true } }, // Door-height address label (blue square, white number)
     //{ tags: ['barrier=kerb'], model: 'w_barrier_kerb.glb', geometryType: 'point', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } }, // Kerb repetitions
 ];
+
+// The "area" option of a unique model: an entry may repeat the same tags with
+// `geometryType: 'area'` (see man_made=fuel_pump, highway=elevator,
+// advertising=totem below). Inside a matching polygon that model is drawn ONE
+// time, at the centre of the area, instead of the repeated grid that
+// area_repetition.js builds. Only these entries are kept here, so a point
+// lookup never picks them by accident.
+const uniqueAreaModelMappings = nodeModelMappings.filter(mapping =>
+    mapping && mapping.geometryType === 'area');
 
 /**
  * Check if a LineString is closed (first and last coordinates are the same)
@@ -181,9 +194,75 @@ function resolveBearing(tags, wayCoordinates, nodeIndex, orientationContext) {
     const found = window.modelOrientation.bearingFor(
         orientationContext.pointLonLat, orientationContext.allFeatures, {
             facing: rule.facing,
-            against: rule.against
+            against: rule.against,
+            // The tags tell bearingFor whether the model stands on a storey,
+            // and on which one: an indoor model turns along the walls and room
+            // outlines of its own level (see model_orientation.js).
+            tags: tags
         });
     return found ? found.bearing : null;
+}
+
+/**
+ * Centre of an area's outline, in lon/lat.
+ *
+ * getFeatureLonLat() answers where a way NODE is. An area has no single node,
+ * and its first node is only a corner, so the middle of the ring is the place
+ * to look for the ways around it. The repeated last node of a closed ring is
+ * skipped, so it does not pull the centre towards one corner.
+ */
+function getAreaCenterLonLat(wayCoordinates) {
+    if (!Array.isArray(wayCoordinates) || !wayCoordinates.length) return null;
+    const coords = isLineStringClosed(wayCoordinates) ? wayCoordinates.slice(0, -1) : wayCoordinates;
+    if (!coords.length) return null;
+    let x = 0, y = 0;
+    coords.forEach(coord => { x += coord[0]; y += coord[1]; });
+    return [x / coords.length, y / coords.length];
+}
+
+/**
+ * Bearing for a model that stands on an AREA.
+ *
+ * A closed way has no travel direction: its nodes only say where the thing
+ * stands, not which way it serves. Taking the bearing of its middle node gave
+ * the fuel pump at Galp (vng_c246_menendez_pelayo) a heading of its own 2 m
+ * rectangle — about 90 degrees away from the service lane it stands on, so the
+ * pump pointed north.
+ *
+ * An area therefore takes its heading from the ways AROUND it, through the
+ * same rules in model_orientation.js that a point uses. The old outline
+ * bearing stays as the fallback for callers that pass no features to look at.
+ */
+function resolveAreaBearing(tags, wayCoordinates, nodeIndex, orientationContext) {
+    // A wall or a room outline that carries a model keeps its OWN heading: its
+    // longest edge is the line of the thing itself, and the ways around it are
+    // other rooms. Everything else is placed beside geometry, never on it.
+    // A room or a wall that carries its own model takes the line of its own
+    // outline (its longest edge), not the room beside it. A Polygon has no way
+    // coordinates, so its outer ring arrives in the context as areaOutline.
+    const outline = wayCoordinates ||
+        (orientationContext && orientationContext.areaOutline) || null;
+    if (outline && window.modelOrientation &&
+        window.modelOrientation.isIndoorWayTags &&
+        window.modelOrientation.isIndoorWayTags(tags)) {
+        const own = window.modelOrientation.outlineBearing
+            ? window.modelOrientation.outlineBearing(outline) : null;
+        if (own !== null) return own;
+        return resolveBearing(tags, wayCoordinates, nodeIndex, null);
+    }
+    if (orientationContext && orientationContext.pointLonLat &&
+        orientationContext.allFeatures && orientationContext.allFeatures.length &&
+        window.modelOrientation) {
+        const rule = window.modelOrientation.resolveRule(tags);
+        const found = window.modelOrientation.bearingFor(
+            orientationContext.pointLonLat, orientationContext.allFeatures, {
+                facing: rule.facing,
+                against: rule.against,
+                tags: tags
+            });
+        if (found) return found.bearing;
+    }
+    return resolveBearing(tags, wayCoordinates, nodeIndex, orientationContext);
 }
 
 /**
@@ -512,7 +591,7 @@ function getFeatureLonLat(wayCoordinates, nodeIndex, orientationContext) {
     return null;
 }
 
-function findTagMapping(mappings, tags, lonLat = null, areaPrefixFallback = false) {
+function findTagMapping(mappings, tags, lonLat = null, areaPrefixFallback = false, onlyGeometryType = null) {
     if (!Array.isArray(mappings) || !tags || typeof tags !== 'object') return null;
     loadZoneGeojsons();
 
@@ -534,6 +613,13 @@ function findTagMapping(mappings, tags, lonLat = null, areaPrefixFallback = fals
         if (wildcardBucket) candidates.push(...wildcardBucket);
     });
     candidates.sort((a, b) => a.order - b.order);
+    // A list can hold entries for more than one geometry (models.js holds the
+    // point models and their optional area copies), so keep only the geometry
+    // the caller asked for.
+    const usable = onlyGeometryType
+        ? candidates.filter(candidate =>
+            (candidate.mapping.geometryType || 'point') === onlyGeometryType)
+        : candidates;
 
     const matchesTags = (mapping) => mapping.tags.every(tag => {
         const parts = String(tag).split('=');
@@ -553,14 +639,14 @@ function findTagMapping(mappings, tags, lonLat = null, areaPrefixFallback = fals
 
     // A `geojson` entry is active only inside its polygon; it is checked first
     // so it wins there. Entries without `geojson` stay the default everywhere.
-    for (const candidate of candidates) {
+    for (const candidate of usable) {
         const files = mappingZoneGeojsons(candidate.mapping);
         if (!files.length) continue;
         if (files.some(file => isInsideZoneGeojson(file, lonLat)) && matchesTags(candidate.mapping)) {
             return candidate.mapping;
         }
     }
-    for (const candidate of candidates) {
+    for (const candidate of usable) {
         if (mappingZoneGeojsons(candidate.mapping).length) continue;
         if (matchesTags(candidate.mapping)) return candidate.mapping;
     }
@@ -593,6 +679,26 @@ function getConfiguredModels() {
 
 function getModelForTags(tags, wayCoordinates = null, nodeIndex = null, geometryType = 'point', orientationContext = null) {
     if (geometryType === 'area') {
+        // The "area" option of a unique model comes first: an entry here that
+        // repeats the tags with `geometryType: 'area'` wins over the repetition
+        // configs for the same tags.
+        const uniqueAreaMapping = findTagMapping(
+            uniqueAreaModelMappings, tags, getFeatureLonLat(wayCoordinates, nodeIndex, orientationContext)
+        );
+        if (uniqueAreaMapping) {
+            const areaBearing = resolveAreaBearing(tags, wayCoordinates, nodeIndex, orientationContext);
+            const resolvedAreaMapping = resolveConfig(uniqueAreaMapping, tags);
+            return {
+                ...resolvedAreaMapping,
+                // Reported as a point on purpose: the caller then only stores
+                // the model on the area feature, and model_renderer places that
+                // one model at the centre of the polygon. Reported as 'area' it
+                // would be filled with a repetition grid instead.
+                geometryType: 'point',
+                uniqueArea: true,
+                config: adjustConfigForDirection(resolvedAreaMapping.config, tags, areaBearing)
+            };
+        }
         return window.areaRepetition && window.areaRepetition.getModelForTags
             ? window.areaRepetition.getModelForTags(tags, wayCoordinates, nodeIndex, orientationContext)
             : null;
@@ -604,7 +710,8 @@ function getModelForTags(tags, wayCoordinates = null, nodeIndex = null, geometry
     }
 
     const lonLat = getFeatureLonLat(wayCoordinates, nodeIndex, orientationContext);
-    const mapping = findTagMapping(nodeModelMappings, tags, lonLat);
+    // 'point' keeps the area copies out of a point result.
+    const mapping = findTagMapping(nodeModelMappings, tags, lonLat, false, 'point');
     if (!mapping) return null;
     const bearing = resolveBearing(tags, wayCoordinates, nodeIndex, orientationContext);
     const resolvedMapping = resolveConfig(mapping, tags);
@@ -699,6 +806,7 @@ window.models = {
     nodeModelMappings,
     modelMappings: nodeModelMappings,
     getFeatureLonLat,
+    getAreaCenterLonLat,
     mappingZoneGeojsons,
     isInsideZoneGeojson,
     loadZoneGeojsons,
@@ -710,6 +818,7 @@ window.models = {
     resolveConfig,
     adjustConfigForDirection,
     resolveBearing,
+    resolveAreaBearing,
     calculateBearing,
     isLineStringClosed,
     getModelMaxDimension,

@@ -1,0 +1,35 @@
+{
+  "type": "FeatureCollection",
+  "name": "3D Model Repository models",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          2.2945008000000002,
+          48.85826030615539
+        ]
+      },
+      "properties": {
+        "name": "Tour Eiffel",
+        "title": "Tour Eiffel",
+        "3dmr": "4",
+        "3dmr:id": "4",
+        "3dmr:url": "https://3dmr.eu/model/4",
+        "3dmr:license": "CC0 1.0 / CC BY 4.0 — attribution: 3D Model Repository",
+        "source": "https://3dmr.eu/model/4",
+        "osm3dModel": {
+          "uri": "https://3dmr.eu/api/model/4",
+          "scale": 1
+        },
+        "modelRotation": [
+          0,
+          0,
+          0
+        ],
+        "modelHeightOffset": 0
+      }
+    }
+  ]
+}

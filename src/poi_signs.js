@@ -38,12 +38,32 @@
  * white line, and the geojson column scopes a row exactly like it does in
  * the emoji table.
  *
- * Everything visual is configurable at runtime:
+ * Everything visual is configurable at runtime, and the letters are fully
+ * customizable per line kind (`name`, `ref`, `tag`, `description`):
  *
  *   window.poiSigns.config.colors.amenity = '#ff0000';
  *   window.poiSigns.config.emoji['shop=pawnbroker'] = '💍';  // CSV fallback
  *   window.poiSigns.config.emoji.shop = '🛍️';
  *   window.poiSigns.config.showTag = false;
+ *   // Letters: size, font, weight, style, colour, transform, spacing, shadow
+ *   window.poiSigns.config.textSizePx = 20;
+ *   window.poiSigns.config.fonts.name = 'Georgia, serif';
+ *   window.poiSigns.config.fontWeights.name = 'bold';
+ *   window.poiSigns.config.fontStyles.name = 'italic';
+ *   window.poiSigns.config.textColors.name = '#ffe680';
+ *   window.poiSigns.config.textTransform.name = 'uppercase';
+ *   window.poiSigns.config.letterSpacingPx.name = 1;
+ *   window.poiSigns.config.textShadow = {
+ *       color: 'rgba(0,0,0,0.7)', blurPx: 2, offsetXPx: 1, offsetYPx: 1
+ *   };
+ *   // Sign size and content:
+ *   window.poiSigns.config.signScale = 1.5;       // resize every sign
+ *   window.poiSigns.config.displayWidthPx = 300;  // default on-screen width
+ *   window.poiSigns.config.signMode = 'minimal';  // emoji + name + key=value
+ *   window.poiSigns.config.showEmoji = true;      // false = no emoji
+ *   window.poiSigns.config.showName = true;       // false = no name line
+ *   window.poiSigns.config.showRef = true;        // false = no ref line
+ *   window.poiSigns.config.showOperator = true;   // false = no operator line
  *   window.poiSigns.refresh();          // rebuild the signs already in 3D
  *
  * A `window.poiSignConfig` declared before this script loads is merged in, so
@@ -205,8 +225,17 @@
 
         showTag: true,
         showDescription: true,
+        // Sign content: 'full' shows all lines; 'minimal' shows only the
+        // emoji and the name (label).
+        signMode: 'minimal',        // 'full' | 'minimal'
+        showEmoji: true,         // false = no emoji box
+        showName: true,          // false = no name line
+        showRef: true,           // false = no ref line
+        showOperator: true,      // false = no operator line
         heightMeters: 4.4,          // plaque bottom above the ground
         // --- Sign layout (every value is in on-screen pixels) ---------------
+        // Resize every sign at once: 1 = default, 1.5 = 50% bigger, 0.75 = smaller.
+        signScale: 1,
         // Width of the plaque, and of its billboard. Narrower signs wrap the
         // text over more lines instead of shrinking the letters.
         displayWidthPx: 300,
@@ -217,24 +246,63 @@
         emojiHeightPx: 42,
         textWidthPx: 0,          // 0 = all the room left inside the sign
         textHeightPx: 0,         // 0 = as tall as the text lines
-        textSizePx: 17,          // name line; raise it if letters are hard to read
-        refSizePx: 0,            // 0 = 13/17 of textSizePx
-        tagSizePx: 0,            // 0 = 10/17 of textSizePx
-        descriptionSizePx: 0,    // 0 = 10/17 of textSizePx
+        // Real text sizes in pixels (before signScale).
+        textSizePx: 17,          // name line
+        refSizePx: 13,           // ref line
+        tagSizePx: 12,           // tag line (key=value)
+        descriptionSizePx: 10,   // description line
+        operatorSizePx: 10,      // operator line
         lineSpacingPx: 3,        // extra leading between wrapped lines
         radiusPx: 9,             // plaque corner radius
         borderWidthPx: 2,        // dark outline, 0 to drop it
         textAlign: 'left',       // 'left' | 'center' | 'right' in the text column
         textVerticalAlign: 'top',// 'top' | 'center' | 'bottom' inside textHeightPx
-        // One font family per kind of line, plus its weight.
+        // Letters: one font family, weight, style, colour, transform and
+        // letter spacing per kind of line. Change them here or at runtime
+        // with window.poiSigns.config (then call window.poiSigns.refresh())
+        // or before this script loads with window.poiSignConfig.
         fonts: {
             name: 'Arial, sans-serif',
             ref: 'Arial, sans-serif',
-            tag: '"Courier New", monospace',
-            description: 'Arial, sans-serif'
+            tag: 'cursive, Arial, sans-serif',
+            description: 'Arial, sans-serif',
+            operator: 'Arial, sans-serif'
         },
         fontWeights: {
-            name: 'bold', ref: 'bold', tag: 'normal', description: 'normal'
+            name: 'bold', ref: 'bold', tag: 'normal', description: 'normal',
+            operator: 'normal'
+        },
+        // CSS font-style: 'normal' | 'italic' | 'oblique'.
+        fontStyles: {
+            name: 'normal', ref: 'normal', tag: 'normal', description: 'normal',
+            operator: 'normal'
+        },
+        // Colour of each kind of text (CSS colours, alpha allowed).
+        textColors: {
+            name: '#ffffff',
+            ref: '#ffffff',
+            refPrefix: 'rgba(255,255,255,0.95)',
+            tag: 'rgba(255,255,255,0.92)',
+            description: 'rgba(255,255,255,0.9)',
+            operator: 'rgba(255,255,255,0.9)',
+            emoji: '#ffffff'
+        },
+        // Change the case of the letters: 'none' | 'uppercase' |
+        // 'lowercase' | 'capitalize'.
+        textTransform: {
+            name: 'none', ref: 'none', tag: 'none', description: 'none',
+            operator: 'none'
+        },
+        // Extra space between letters in on-screen pixels.
+        letterSpacingPx: {
+            name: 0, ref: 0, tag: 0, description: 0, operator: 0
+        },
+        // Shadow behind the letters (0 blur and 0 offsets = no shadow).
+        textShadow: {
+            color: 'rgba(0,0,0,0)',
+            blurPx: 0,
+            offsetXPx: 0,
+            offsetYPx: 0
         },
         emojiFont: '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", Arial, sans-serif',
         // Nudge the sign towards the viewer in eye space so a sign mounted on
@@ -245,7 +313,9 @@
         // half the sign's on-screen width (a few metres) and it clears it.
         depthOffsetMeters: 4.0,
         maxDescriptionChars: 220,
-        maxDescriptionLines: 3
+        // 0 = show all lines (the sign grows to fit the text).
+        maxNameLines: 0,
+        maxDescriptionLines: 0
     };
 
     // Emoji overrides copied from `window.poiSignConfig.emoji`: these win over
@@ -263,16 +333,22 @@
             Object.assign(config.emoji, user.emoji);
             Object.assign(userEmoji, user.emoji);
         }
-        ['showTag', 'showDescription', 'heightMeters', 'displayWidthPx', 'depthOffsetMeters',
-            'maxDescriptionChars', 'maxDescriptionLines',
+        ['showTag', 'showDescription', 'showEmoji', 'showName', 'showRef', 'showOperator',
+            'signMode', 'signScale', 'heightMeters', 'displayWidthPx', 'depthOffsetMeters',
+            'maxDescriptionChars', 'maxDescriptionLines', 'maxNameLines',
             'signHeightPx', 'paddingPx', 'gapPx', 'emojiWidthPx', 'emojiHeightPx',
             'textWidthPx', 'textHeightPx', 'textSizePx', 'refSizePx', 'tagSizePx',
-            'descriptionSizePx', 'lineSpacingPx', 'radiusPx', 'borderWidthPx',
+            'descriptionSizePx', 'operatorSizePx', 'lineSpacingPx', 'radiusPx', 'borderWidthPx',
             'textAlign', 'textVerticalAlign', 'emojiFont'].forEach(function (key) {
                 if (user[key] !== undefined) config[key] = user[key];
             });
         if (user.fonts) Object.assign(config.fonts, user.fonts);
         if (user.fontWeights) Object.assign(config.fontWeights, user.fontWeights);
+        if (user.fontStyles) Object.assign(config.fontStyles, user.fontStyles);
+        if (user.textColors) Object.assign(config.textColors, user.textColors);
+        if (user.textTransform) Object.assign(config.textTransform, user.textTransform);
+        if (user.letterSpacingPx) Object.assign(config.letterSpacingPx, user.letterSpacingPx);
+        if (user.textShadow) Object.assign(config.textShadow, user.textShadow);
     })();
 
     // ---------------------------------------------------------------------
@@ -992,6 +1068,7 @@
 
         // Roads and paths are often known by their ref only (N-II, C-31).
         const ref = cleanText(tags.ref);
+        const operator = cleanText(tags.operator);
         if (!name) name = ref;
 
         // A sign needs a name or a ref: a plaque with only a tag and a
@@ -1044,6 +1121,7 @@
             tag: tag,
             name: name,
             ref: ref,
+            operator: operator,
             refColour: refColour,
             emoji: emoji,
             emojiImage: emojiImage,
@@ -1110,6 +1188,8 @@
         const words = String(text).split(/\s+/).filter(Boolean);
         const lines = [];
         let line = '';
+        let truncated = false;
+        const limit = maxLines > 0 ? maxLines : Infinity;
         for (let i = 0; i < words.length; i++) {
             const candidate = line ? line + ' ' + words[i] : words[i];
             if (ctx.measureText(candidate).width <= maxWidth || !line) {
@@ -1117,16 +1197,35 @@
             } else {
                 lines.push(line);
                 line = words[i];
-                if (lines.length === maxLines) break;
+                if (lines.length >= limit) { truncated = true; break; }
             }
         }
-        if (line && lines.length < maxLines) lines.push(line);
-        if (lines.length === maxLines && words.length) {
+        if (line && lines.length < limit) lines.push(line);
+        else if (line) truncated = true;
+        if (truncated && lines.length) {
             // mark truncation without losing the last visible word
             const last = lines[lines.length - 1];
             if (ctx.measureText(last + ' …').width <= maxWidth) lines[lines.length - 1] = last + ' …';
         }
         return lines;
+    }
+
+    /** Split a name into exactly `lineCount` lines when it has enough words. */
+    function splitNameLines(ctx, text, maxWidth, lineCount) {
+        if (!(lineCount > 0)) return wrapLines(ctx, text, maxWidth, 0);
+        const words = String(text).split(/\s+/).filter(Boolean);
+        if (!words.length) return [];
+        const target = Math.min(lineCount, words.length);
+        const lines = [];
+        for (let i = 0; i < target; i++) {
+            const start = Math.floor(i * words.length / target);
+            const end = Math.floor((i + 1) * words.length / target);
+            lines.push(words.slice(start, end).join(' '));
+        }
+        if (lines.every(function (line) { return ctx.measureText(line).width <= maxWidth; })) {
+            return lines;
+        }
+        return wrapLines(ctx, text, maxWidth, lineCount);
     }
 
     function roundRect(ctx, x, y, w, h, r) {
@@ -1187,20 +1286,35 @@
             refSizePx: config.refSizePx,
             tagSizePx: config.tagSizePx,
             descriptionSizePx: config.descriptionSizePx,
+            operatorSizePx: config.operatorSizePx,
             lineSpacingPx: config.lineSpacingPx,
             radiusPx: config.radiusPx,
             borderWidthPx: config.borderWidthPx,
             textAlign: config.textAlign,
             textVerticalAlign: config.textVerticalAlign,
+            maxNameLines: config.maxNameLines,
+            maxDescriptionLines: config.maxDescriptionLines,
+            signMode: config.signMode,
+            showEmoji: config.showEmoji,
+            showName: config.showName,
+            showRef: config.showRef,
+            showOperator: config.showOperator,
+            signScale: config.signScale,
             fonts: config.fonts,
             fontWeights: config.fontWeights,
+            fontStyles: config.fontStyles,
+            textColors: config.textColors,
+            textTransform: config.textTransform,
+            letterSpacingPx: config.letterSpacingPx,
+            textShadow: config.textShadow,
             emojiFont: config.emojiFont
         };
         const cacheKey = [
             info.color, info.emoji, info.emojiImage ? `img:${info.emojiImage.src}` : '',
             info.name, info.ref, info.tag, info.description,
             info.refColour ? `${info.refColour.bg}|${info.refColour.tx}|${info.refColour.colour}` : '',
-            info.language, config.showTag, config.showDescription,
+            info.operator || '',
+            info.language, config.showTag, config.showDescription, config.showOperator,
             JSON.stringify(layout)
         ].join('|');
         if (imageCache.has(cacheKey)) {
@@ -1220,63 +1334,159 @@
 
         // Every size below is an on-screen pixel; S turns it into canvas pixels.
         const S = RENDER_SCALE;
-        const signWidth = Math.max(80, num(config.displayWidthPx, 300));
-        const fixedHeight = num(config.signHeightPx, 0);
-        const pad = Math.max(0, num(config.paddingPx, 11));
-        const gap = Math.max(0, num(config.gapPx, 8));
-        const radius = Math.max(0, num(config.radiusPx, 9));
-        const borderWidth = Math.max(0, num(config.borderWidthPx, 2));
-        const nameSize = Math.max(4, num(config.textSizePx, 17));
-        const refSize = num(config.refSizePx, 0) || Math.round(nameSize * 13 / 17);
-        const tagSize = num(config.tagSizePx, 0) || Math.round(nameSize * 10 / 17);
-        const descSize = num(config.descriptionSizePx, 0) || Math.round(nameSize * 10 / 17);
-        const lineSpacing = num(config.lineSpacingPx, 3);
+        const scale = Math.max(0.1, num(config.signScale, 1));
+        const minimal = config.signMode === 'minimal';
+        const showEmoji = config.showEmoji !== false;
+        const showName = config.showName !== false;
+        const showRef = config.showRef !== false && !minimal;
+        const showOperator = config.showOperator !== false && !minimal;
+        const showTag = config.showTag !== false && !minimal;
+        const showDescription = config.showDescription !== false && !minimal;
+        let signWidth = Math.max(80, num(config.displayWidthPx, 300)) * scale;
+        const fixedHeight = num(config.signHeightPx, 0) * scale;
+        const pad = Math.max(0, num(config.paddingPx, 11)) * scale;
+        const gap = Math.max(0, num(config.gapPx, 8)) * scale;
+        const radius = Math.max(0, num(config.radiusPx, 9)) * scale;
+        const borderWidth = Math.max(0, num(config.borderWidthPx, 2)) * scale;
+        function sizeOr(value, fallback) {
+            const v = num(value, fallback);
+            return (v > 0 ? v : fallback) * scale;
+        }
+        const nameSize = Math.max(4, sizeOr(config.textSizePx, 17));
+        const refSize = sizeOr(config.refSizePx, 13);
+        const tagSize = sizeOr(config.tagSizePx, 10);
+        const descSize = sizeOr(config.descriptionSizePx, 10);
+        const operatorSize = sizeOr(config.operatorSizePx, 10);
+        const lineSpacing = num(config.lineSpacingPx, 3) * scale;
         const descLineHeight = Math.round(descSize * 1.3);
 
         const fonts = config.fonts || {};
         const weights = config.fontWeights || {};
+        const styles = config.fontStyles || {};
+        const textColors = config.textColors || {};
+        const transforms = config.textTransform || {};
+        const spacings = config.letterSpacingPx || {};
+        const shadow = config.textShadow || {};
+        const shadowBlur = Math.max(0, num(Number(shadow.blurPx), 0));
+        const shadowX = num(Number(shadow.offsetXPx), 0);
+        const shadowY = num(Number(shadow.offsetYPx), 0);
+        const shadowOn = !!shadow.color && shadow.color !== 'rgba(0,0,0,0)' &&
+            (shadowBlur > 0 || shadowX !== 0 || shadowY !== 0 || shadow.color.indexOf('0)') === -1);
         function fontOf(kind, size) {
-            return `${weights[kind] || 'normal'} ${size * S}px ${fonts[kind] || 'Arial, sans-serif'}`;
+            const style = styles[kind] || 'normal';
+            return `${style} ${weights[kind] || 'normal'} ${size * S}px ${fonts[kind] || 'Arial, sans-serif'}`;
+        }
+        function colorOf(kind, fallback) {
+            return textColors[kind] || fallback;
+        }
+        function transformText(kind, text) {
+            const value = String(text === undefined || text === null ? '' : text);
+            const mode = transforms[kind];
+            if (mode === 'uppercase') return value.toUpperCase();
+            if (mode === 'lowercase') return value.toLowerCase();
+            if (mode === 'capitalize') {
+                return value.replace(/\b\w/g, function (ch) { return ch.toUpperCase(); });
+            }
+            return value;
+        }
+        function setSpacing(ctx, kind) {
+            const value = num(Number(spacings[kind]), 0);
+            // letterSpacing is supported by modern browsers; old ones ignore it.
+            ctx.letterSpacing = (value * scale * S) + 'px';
+        }
+        function setShadow(ctx, on) {
+            if (on && shadowOn) {
+                ctx.shadowColor = shadow.color;
+                ctx.shadowBlur = shadowBlur * scale * S;
+                ctx.shadowOffsetX = shadowX * scale * S;
+                ctx.shadowOffsetY = shadowY * scale * S;
+            } else {
+                ctx.shadowColor = 'rgba(0,0,0,0)';
+                ctx.shadowBlur = 0;
+                ctx.shadowOffsetX = 0;
+                ctx.shadowOffsetY = 0;
+            }
         }
 
-        const emojiWidth = Math.max(0, num(config.emojiWidthPx, 42));
-        const emojiHeight = Math.max(0, num(config.emojiHeightPx, emojiWidth));
-        const emojiBoxWidth = Math.min(emojiWidth, Math.max(0, signWidth - pad * 2));
-        const textX = pad + emojiBoxWidth + gap;
-        const configuredTextWidth = num(config.textWidthPx, 0);
-        const textWidth = configuredTextWidth > 0
+        const emojiWidth = showEmoji ? Math.max(0, num(config.emojiWidthPx, 42)) * scale : 0;
+        const emojiHeight = showEmoji
+            ? Math.max(0, num(config.emojiHeightPx, num(config.emojiWidthPx, 42))) * scale : 0;
+        const configuredTextWidth = num(config.textWidthPx, 0) * scale;
+        const baseEmojiBoxWidth = Math.min(emojiWidth, Math.max(0, signWidth - pad * 2));
+        const baseTextX = pad + baseEmojiBoxWidth + (showEmoji ? gap : 0);
+        const wrapWidth = configuredTextWidth > 0
             ? configuredTextWidth
-            : Math.max(24, signWidth - textX - pad);
+            : Math.max(24, signWidth - baseTextX - pad);
 
-        // Name (max 2 lines) and description lines decide the height.
+        // Name and description lines decide the height.
         let nameLines = [];
-        if (info.name) {
+        if (showName && info.name) {
             ctx.font = fontOf('name', nameSize);
-            nameLines = wrapLines(ctx, info.name, textWidth * S, 2);
+            setSpacing(ctx, 'name');
+            nameLines = splitNameLines(ctx, transformText('name', info.name), wrapWidth * S,
+                Math.max(0, Math.floor(num(Number(config.maxNameLines), 0))));
         }
         let descLines = [];
-        if (config.showDescription && info.description) {
+        if (showDescription && info.description) {
             ctx.font = fontOf('description', descSize);
-            descLines = wrapLines(ctx, info.description, textWidth * S, config.maxDescriptionLines || 3);
+            setSpacing(ctx, 'description');
+            descLines = wrapLines(ctx, transformText('description', info.description),
+                wrapWidth * S,
+                Math.max(0, Math.floor(num(Number(config.maxDescriptionLines), 0))));
         }
 
-        const tagLine = config.showTag ? info.tag : '';
+        const tagLine = showTag ? transformText('tag', info.tag) : '';
         // Ref of a road/path, only when the name already showed it differently.
-        const refLine = info.ref && info.ref !== info.name ? `ref ${info.ref}` : '';
+        const refText = transformText('ref', info.ref);
+        const refLine = showRef && info.ref && info.ref !== info.name ? `ref ${refText}` : '';
+        let operatorLines = [];
+        if (showOperator && info.operator) {
+            ctx.font = fontOf('operator', operatorSize);
+            setSpacing(ctx, 'operator');
+            operatorLines = wrapLines(ctx,
+                transformText('operator', 'operator ' + info.operator),
+                wrapWidth * S, 2);
+        }
+
+        // Minimal mode: shrink the sign to the emoji and the name text, so no
+        // empty strip stays to the right or below the content. The width and
+        // height follow the name lines chosen in the panel.
+        if (minimal) {
+            let textContentWidth = 0;
+            if (nameLines.length) {
+                ctx.font = fontOf('name', nameSize);
+                setSpacing(ctx, 'name');
+                nameLines.forEach(function (line) {
+                    textContentWidth = Math.max(textContentWidth,
+                        ctx.measureText(line).width / S);
+                });
+            }
+            const emojiPart = showEmoji
+                ? emojiWidth + (textContentWidth > 0 ? gap : 0) : 0;
+            signWidth = Math.max(1, Math.ceil(pad * 2 + emojiPart + textContentWidth));
+        }
+        const emojiBoxWidth = Math.min(emojiWidth, Math.max(0, signWidth - pad * 2));
+        const textX = pad + emojiBoxWidth + (showEmoji ? gap : 0);
+        const textWidth = configuredTextWidth > 0
+            ? configuredTextWidth
+            : Math.max(0, signWidth - textX - pad);
+
         const nameLineHeight = nameSize + lineSpacing;
         const refLineHeight = refSize + (info.refColour ? 8 : 4);
+        const operatorLineHeight = operatorSize + 4;
         const tagLineHeight = tagSize + 6;
         const textBlockHeight =
             nameLines.length * nameLineHeight +
             (refLine ? refLineHeight : 0) +
+            operatorLines.length * operatorLineHeight +
             (tagLine ? tagLineHeight : 0) +
             descLines.length * descLineHeight;
 
-        const textBoxHeight = Math.max(textBlockHeight, num(config.textHeightPx, 0));
-        const contentHeight = Math.max(emojiHeight, textBoxHeight);
+        const textBoxHeight = Math.max(textBlockHeight, num(config.textHeightPx, 0) * scale);
+        const contentHeight = Math.max(showEmoji ? emojiHeight : 0, textBoxHeight);
         const signHeight = fixedHeight > 0
             ? Math.max(1, Math.round(fixedHeight))
-            : Math.max(48, Math.round(pad * 2 + contentHeight));
+            : Math.max(minimal ? 1 : 48, Math.round(pad * 2 + contentHeight));
         const contentTop = fixedHeight > 0 ? (signHeight - contentHeight) / 2 : pad;
         const vAlign = config.textVerticalAlign === 'center' ? 0.5
             : config.textVerticalAlign === 'bottom' ? 1 : 0;
@@ -1306,18 +1516,22 @@
         // Emoji (or an image in the same box), vertically centred with the
         // content
         const emojiY = contentTop + (contentHeight - emojiHeight) / 2;
-        if (info.emojiImage) {
+        if (!showEmoji) {
+            // No emoji box.
+        } else if (info.emojiImage) {
             drawEmojiImage(ctx, info.emojiImage, pad * S, emojiY * S,
                 emojiBoxWidth * S, emojiHeight * S);
         } else if (info.emoji) {
             const emojiFont = config.emojiFont ||
                 '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", Arial, sans-serif';
             ctx.font = `${emojiHeight * S}px ${emojiFont}`;
-            ctx.fillStyle = '#ffffff';
+            ctx.fillStyle = colorOf('emoji', '#ffffff');
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
+            setShadow(ctx, true);
             ctx.fillText(info.emoji, (pad + emojiBoxWidth / 2) * S,
                 (emojiY + emojiHeight / 2) * S);
+            setShadow(ctx, false);
         }
 
         // Text column, positioned by textAlign / textVerticalAlign
@@ -1328,11 +1542,14 @@
         let y = textTop;
         ctx.textAlign = textAlign;
         ctx.textBaseline = 'top';
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = colorOf('name', '#ffffff');
+        setShadow(ctx, true);
 
         // Name
         if (nameLines.length) {
             ctx.font = fontOf('name', nameSize);
+            setSpacing(ctx, 'name');
+            ctx.fillStyle = colorOf('name', '#ffffff');
             nameLines.forEach(function (line) {
                 ctx.fillText(line, textAnchorX, y * S);
                 y += nameLineHeight;
@@ -1344,11 +1561,12 @@
         // word "ref" before it keeps the sign's normal white text.
         if (refLine) {
             ctx.font = fontOf('ref', refSize);
+            setSpacing(ctx, 'ref');
             const refColour = info.refColour;
             if (refColour) {
                 const prefix = 'ref ';
                 const prefixWidth = ctx.measureText(prefix).width / S;
-                const badgeWidth = ctx.measureText(info.ref).width / S + 6;
+                const badgeWidth = ctx.measureText(refText).width / S + 6;
                 const unitWidth = prefixWidth + badgeWidth;
                 const unitX = textAlign === 'center'
                     ? textX + (textWidth - unitWidth) / 2
@@ -1356,8 +1574,10 @@
                 const badgeX = unitX + prefixWidth;
                 const badgeHeight = refSize + 4;
                 ctx.textAlign = 'left';
-                ctx.fillStyle = 'rgba(255,255,255,0.95)';
+                ctx.fillStyle = colorOf('refPrefix', 'rgba(255,255,255,0.95)');
                 ctx.fillText(prefix, unitX * S, (y + 2) * S);
+                // The badge plate is a shape, not text: draw it without shadow.
+                setShadow(ctx, false);
                 ctx.fillStyle = refColour.bg || refColour.colour || '#ffffff';
                 roundRect(ctx, badgeX * S, y * S, badgeWidth * S, badgeHeight * S, 2.5 * S);
                 ctx.fill();
@@ -1367,35 +1587,51 @@
                     roundRect(ctx, badgeX * S, y * S, badgeWidth * S, badgeHeight * S, 2.5 * S);
                     ctx.stroke();
                 }
+                setShadow(ctx, true);
                 ctx.fillStyle = refColour.tx || '#000000';
-                ctx.fillText(info.ref, (badgeX + 3) * S, (y + 2) * S);
+                ctx.fillText(refText, (badgeX + 3) * S, (y + 2) * S);
                 ctx.textAlign = textAlign;
             } else {
-                ctx.fillStyle = 'rgba(255,255,255,0.95)';
+                ctx.fillStyle = colorOf('ref', 'rgba(255,255,255,0.95)');
                 ctx.fillText(refLine, textAnchorX, (y + 1) * S);
             }
             y += refLineHeight;
-            ctx.fillStyle = '#ffffff';
+            ctx.fillStyle = colorOf('name', '#ffffff');
+        }
+
+        // Operator (operator tag), when the feature has one.
+        if (operatorLines.length) {
+            ctx.font = fontOf('operator', operatorSize);
+            setSpacing(ctx, 'operator');
+            ctx.fillStyle = colorOf('operator', 'rgba(255,255,255,0.9)');
+            operatorLines.forEach(function (line) {
+                ctx.fillText(line, textAnchorX, y * S);
+                y += operatorLineHeight;
+            });
+            ctx.fillStyle = colorOf('name', '#ffffff');
         }
 
         // Tag (key=value)
         if (tagLine) {
             ctx.font = fontOf('tag', tagSize);
-            ctx.fillStyle = 'rgba(255,255,255,0.92)';
+            setSpacing(ctx, 'tag');
+            ctx.fillStyle = colorOf('tag', 'rgba(255,255,255,0.92)');
             ctx.fillText(tagLine, textAnchorX, (y + 1) * S);
             y += tagLineHeight;
-            ctx.fillStyle = '#ffffff';
+            ctx.fillStyle = colorOf('name', '#ffffff');
         }
 
         // Description from the current language CSV
         if (descLines.length) {
             ctx.font = fontOf('description', descSize);
-            ctx.fillStyle = 'rgba(255,255,255,0.9)';
+            setSpacing(ctx, 'description');
+            ctx.fillStyle = colorOf('description', 'rgba(255,255,255,0.9)');
             descLines.forEach(function (line) {
                 ctx.fillText(line, textAnchorX, y * S);
                 y += descLineHeight;
             });
         }
+        setShadow(ctx, false);
 
         let dataUrl;
         try {
@@ -1429,9 +1665,22 @@
         return result;
     }
 
+    /** On-screen sign width in pixels, after signScale. */
+    function getDisplayWidthPx() {
+        const scale = Math.max(0.1, num(config.signScale, 1));
+        return Math.max(80, num(config.displayWidthPx, 300)) * scale;
+    }
+
+    /** Billboard scale that keeps the drawn letter size on screen. */
+    function getBillboardScale() {
+        return Math.max(0.1, num(config.signScale, 1)) / RENDER_SCALE;
+    }
+
     window.poiSigns = {
         config: config,
         get categories() { return config.categories; },
+        getDisplayWidthPx: getDisplayWidthPx,
+        getBillboardScale: getBillboardScale,
         describe: describe,
         /** Rows of the zones a feature is inside (null outside every zone). */
         emojiZoneRows: emojiZoneRows,

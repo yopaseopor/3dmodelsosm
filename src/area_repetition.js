@@ -134,6 +134,14 @@ const areaRepetitionConfigs = [
         spacing: 1.0, // 1 meter spacing for area-tagged footways
         maxModels: 5000,
         description: 'Area-tagged footway areas'
+       },
+    {
+        tags: ['area:highway=traffic_island'],
+        model: 'i_asfalt_gris.jpg',
+        config: { scale: 0.5, heightOffset: 0.0, rotation: [0, 0, 0] },
+        spacing: 1.0, // 1 meter spacing for area-tagged footways
+        maxModels: 5000,
+        description: 'Area-tagged footway areas'
     },
 
     // Amenity areas
@@ -559,6 +567,20 @@ const areaRepetitionConfigs = [
         maxModels: 10000,
         description: 'Garden'
       },
+
+    // Amenity areas
+    {
+        tags: ['road_marking=restriction', 'pattern=crosshatch'],
+        model: 'i_pattern_crosshatch.jpg',
+		render_order: 2,
+        config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        textureRotationOffsetDegrees: 90,
+        // Fit this many complete texture tiles across each polygon dimension.
+        textureRepeatCount: 1,
+        spacing: 2, // 3 meter spacing for parking
+        maxModels: 3000,
+        description: 'Parking areas'
+     },
 
     // Amenity areas
     {

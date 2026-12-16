@@ -14,10 +14,248 @@
  * - While the pad drives the camera, Cesium's own drag controller is paused
  *   to avoid fighting, and restored afterwards (we use plain setView, so no
  *   lookAt transform is left behind).
+ *
+ * FILE ORDER
+ * 1. BUTTONS (top of file): button size, button list with icons, images,
+ *    titles, slots and actions
+ * 2. Motion settings (camera speed and limits)
+ * 3. State
+ * 4. Pointer navigation
+ * 5. Orbit buttons navigation
+ * 6. Layer selector and loaded models window
+ * 7. Panel markup, button builder and button handlers (buildPanel)
+ * 8. Panel visibility and startup
+ * The panel can be dragged and resized from its bottom-right corner.
+ *
+ * HOW TO CHANGE A BUTTON OR ADD A BUTTON (all in this file)
+ * - Change a button in BUTTONS below: icon (emoji or text), title,
+ *   ariaLabel, image URL, keepEmoji or size.
+ * - Button size for all buttons: BUTTON_SIZE below.
+ * - Add a button: copy one entry in BUTTONS, use a new id and a slot.
+ *   If it needs a new click action, add its handler in buildPanel().
  */
 (function () {
     'use strict';
 
+    // ==================================================================
+    // 1. BUTTONS - change the 3D navigation panel buttons here
+    // ==================================================================
+    //
+    // BUTTON PARAMETERS (all optional except id and slot):
+    //   id          Button id. Handlers use it. Keep it unique.
+    //   slot        Place in the panel: 'streetview', 'pointer', 'view' or 'grid'.
+    //   icon        Emoji or short text on the button.
+    //   title       Tooltip text (shown on hover).
+    //   ariaLabel   Text for screen readers. Defaults to title.
+    //   act         Camera action: 'up', 'down', 'left', 'right', 'rot-left',
+    //               'rot-right', 'roll-left', 'roll-right', 'tilt-up',
+    //               'tilt-down', 'zoom-in', 'zoom-out', 'reset'.
+    //               Leave it out for normal toggle buttons.
+    //   image       Image URL. The image replaces the icon.
+    //   keepEmoji   true = show the image and the icon together.
+    //   size        Own button size in pixels: { width, height, fontSize }.
+    //   ariaPressed Initial aria-pressed value for toggle buttons.
+    //   className   Extra CSS class (optional).
+    //
+    // SLOTS:
+    //   streetview  Top row for street-view pictures.
+    //   pointer     Row before the help text (pointer, zoom, view recovery).
+    //   view        Row after the help text (roll, inspect, layers, models).
+    //   grid        3 x 3 pad for camera movement.
+
+    // Size of all buttons in the panel, in pixels.
+    const BUTTON_SIZE = {
+        width: 32,
+        height: 32,
+        fontSize: 20
+    };
+
+    // The buttons, in display order.
+    const BUTTONS = [
+        // --- Street-view pictures ---
+        {
+            id: 'nav3d-panoramax-btn',
+            slot: 'streetview',
+            icon: 'P',
+            title: 'Panoramax pictures, synced with the 3D view',
+            ariaLabel: 'Panoramax',
+            ariaPressed: false
+        },
+        {
+            id: 'nav3d-mapillary-btn',
+            slot: 'streetview',
+            icon: 'M',
+            title: 'Mapillary pictures, synced with the 3D view',
+            ariaLabel: 'Mapillary',
+            ariaPressed: false
+        },
+
+        // --- Pointer and zoom ---
+        {
+            id: 'nav3d-pointer-toggle',
+            slot: 'pointer',
+            icon: '✧',
+            title: 'Enable pointer',
+            ariaLabel: 'Enable pointer',
+            ariaPressed: false
+        },
+        {
+            // Example 1: image only, same size as a button.
+            id: 'nav3d-recover-view',
+            slot: 'pointer',
+            icon: '↩',
+            title: 'Return to last safe view',
+            image: 'src/icons/nav3d-example-recover.svg'
+        },
+        {
+            id: 'nav3d-zoom-in',
+            slot: 'pointer',
+            act: 'zoom-in',
+            icon: '➕',
+            title: 'Zoom in'
+        },
+        {
+            id: 'nav3d-zoom-out',
+            slot: 'pointer',
+            act: 'zoom-out',
+            icon: '➖',
+            title: 'Zoom out'
+        },
+
+        // --- Roll and layer switches ---
+        {
+            id: 'nav3d-roll-left',
+            slot: 'view',
+            act: 'roll-left',
+            icon: '↺',
+            title: 'Roll left'
+        },
+        {
+            id: 'nav3d-roll-right',
+            slot: 'view',
+            act: 'roll-right',
+            icon: '↻',
+            title: 'Roll right'
+        },
+        {
+            id: 'nav3d-inspect-btn',
+            slot: 'view',
+            icon: 'ℹ️',
+            title: 'Inspect object (click a 3D object)',
+            ariaLabel: 'Inspect 3D object',
+            ariaPressed: false
+        },
+        {
+            id: 'nav3d-indoor-btn',
+            slot: 'view',
+            icon: '🧊',
+            title: 'Show / hide indoor view (Simple Indoor Tagging)'
+        },
+        {
+            id: 'nav3d-buildings-btn',
+            slot: 'view',
+            icon: '🏡',
+            title: 'Hide buildings from OSM and GeoJSON',
+            ariaLabel: 'Hide buildings from OSM and GeoJSON',
+            ariaPressed: false
+        },
+        {
+            id: 'nav3d-signs-btn',
+            slot: 'view',
+            icon: '🏷',
+            title: 'Hide signs and house numbers',
+            ariaLabel: 'Hide signs and house numbers',
+            ariaPressed: false
+        },
+        {
+            // Example 2: image and emoji together.
+            id: 'nav3d-models-btn',
+            slot: 'view',
+            icon: '🗼',
+            title: 'Enable or disable loaded models',
+            ariaLabel: 'Enable or disable loaded models',
+            ariaPressed: false,
+            image: 'src/icons/nav3d-example-models.svg',
+            keepEmoji: false
+        },
+        {
+            id: 'nav3d-flat-ground-btn',
+            slot: 'view',
+            icon: 'DEM OFF',
+            title: 'Disable DEM and flatten ground',
+            ariaLabel: 'Disable DEM and flatten ground',
+            ariaPressed: false
+        },
+
+        // --- 3 x 3 movement pad (D-pad) ---
+        {
+            id: 'nav3d-rot-right',
+            slot: 'grid',
+            act: 'rot-right',
+            icon: '↰',
+            title: 'Rotate left'
+        },
+        {
+            id: 'nav3d-pan-up',
+            slot: 'grid',
+            act: 'up',
+            icon: '▲',
+            title: 'Pan forward (hold to keep moving)'
+        },
+        {
+            id: 'nav3d-rot-left',
+            slot: 'grid',
+            act: 'rot-left',
+            icon: '↱',
+            title: 'Rotate right'
+        },
+        {
+            id: 'nav3d-pan-left',
+            slot: 'grid',
+            act: 'left',
+            icon: '◀',
+            title: 'Pan left'
+        },
+        {
+            id: 'nav3d-reset',
+            slot: 'grid',
+            act: 'reset',
+            icon: '⇪',
+            title: 'Reset: north up, 45° tilt'
+        },
+        {
+            id: 'nav3d-pan-right',
+            slot: 'grid',
+            act: 'right',
+            icon: '▶',
+            title: 'Pan right'
+        },
+        {
+            id: 'nav3d-tilt-up',
+            slot: 'grid',
+            act: 'tilt-up',
+            icon: '▰',
+            title: 'Tilt up (more horizontal)'
+        },
+        {
+            id: 'nav3d-pan-down',
+            slot: 'grid',
+            act: 'down',
+            icon: '▼',
+            title: 'Pan backward'
+        },
+        {
+            id: 'nav3d-tilt-down',
+            slot: 'grid',
+            act: 'tilt-down',
+            icon: '◼️',
+            title: 'Tilt down (more top-down)'
+        }
+    ];
+
+    // ==================================================================
+    // 2. MOTION SETTINGS - camera speed and limits
+    // ==================================================================
     const CFG = {
         // Single-tap steps
         rotateDegStep: 15,        // heading change per rotate tap
@@ -42,8 +280,15 @@
         // Glide
         easeSpeed: 10             // higher = snappier glide
     };
+
+    // ------------------------------------------------------------------
+    // 3. State
+    // ------------------------------------------------------------------
     let buttonStrength = 1;
 
+    // ------------------------------------------------------------------
+    // 4. Pointer navigation
+    // ------------------------------------------------------------------
     function isUndergroundMode() {
         return !!(window.indoor && typeof window.indoor.isUndergroundEnabled === 'function' &&
                   window.indoor.isUndergroundEnabled());
@@ -442,7 +687,6 @@
     function updatePointerButton() {
         const button = panel && panel.querySelector('#nav3d-pointer-toggle');
         if (!button) return;
-        button.textContent = 'P';
         button.setAttribute('aria-label', pointerNav.active ? 'Disable pointer' : 'Enable pointer');
         button.classList.toggle('nav3d-pointer-active', pointerNav.active);
         button.setAttribute('aria-pressed', String(pointerNav.active));
@@ -532,6 +776,9 @@
         updatePointerButton();
     }
 
+    // ------------------------------------------------------------------
+    // 5. Orbit buttons navigation
+    // ------------------------------------------------------------------
     function toRad(deg) { return deg * Math.PI / 180; }
     function clampPitch(p) {
         return Cesium.Math.clamp(p, toRad(CFG.minPitchDeg), toRad(CFG.maxPitchDeg));
@@ -806,6 +1053,9 @@
         nav.act = null;
     }
 
+    // ------------------------------------------------------------------
+    // 6. Layer selector and loaded models window
+    // ------------------------------------------------------------------
     function refreshLayerSelector() {
         const selector = document.getElementById('nav3d-layer-select');
         if (!selector || !window.modelRenderer ||
@@ -833,6 +1083,329 @@
         watchedLayerMap.on('removelayer', refreshLayerSelector);
     }
 
+    function ensureModelsMenu() {
+        let menu = document.getElementById('nav3d-models-menu');
+        if (menu) return menu;
+        menu = document.createElement('div');
+        menu.id = 'nav3d-models-menu';
+        menu.innerHTML = '<div class="nav3d-models-title">Loaded models</div>' +
+            '<div id="nav3d-models-list"></div>' +
+            '<div class="nav3d-models-resize" title="Drag to resize"></div>';
+        document.body.appendChild(menu);
+        makeModelsMenuDraggable(menu);
+        makeModelsMenuResizable(menu);
+        return menu;
+    }
+
+    function makeModelsMenuDraggable(menu) {
+        const handle = menu.querySelector('.nav3d-models-title');
+        if (!handle) return;
+        handle.addEventListener('pointerdown', function (ev) {
+            if (ev.button !== undefined && ev.button !== 0) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const rect = menu.getBoundingClientRect();
+            const startX = ev.clientX;
+            const startY = ev.clientY;
+            const startLeft = rect.left;
+            const startTop = rect.top;
+            if (handle.setPointerCapture) {
+                try { handle.setPointerCapture(ev.pointerId); } catch (err) {}
+            }
+            const onMove = function (e) {
+                const margin = 4;
+                const w = menu.offsetWidth;
+                const h = menu.offsetHeight;
+                let left = startLeft + e.clientX - startX;
+                let top = startTop + e.clientY - startY;
+                left = Math.max(margin, Math.min(left, window.innerWidth - w - margin));
+                top = Math.max(margin, Math.min(top, window.innerHeight - h - margin));
+                menu.style.left = left + 'px';
+                menu.style.top = top + 'px';
+                menu.dataset.userPlaced = '1';
+            };
+            const onUp = function () {
+                handle.removeEventListener('pointermove', onMove);
+                handle.removeEventListener('pointerup', onUp);
+                handle.removeEventListener('pointercancel', onUp);
+            };
+            handle.addEventListener('pointermove', onMove);
+            handle.addEventListener('pointerup', onUp);
+            handle.addEventListener('pointercancel', onUp);
+        });
+    }
+
+    function makeModelsMenuResizable(menu) {
+        const handle = menu.querySelector('.nav3d-models-resize');
+        if (!handle) return;
+        const MIN_W = 150;
+        const MIN_H = 70;
+        handle.addEventListener('pointerdown', function (ev) {
+            if (ev.button !== undefined && ev.button !== 0) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const rect = menu.getBoundingClientRect();
+            const startX = ev.clientX;
+            const startY = ev.clientY;
+            const startW = rect.width;
+            const startH = rect.height;
+            if (handle.setPointerCapture) {
+                try { handle.setPointerCapture(ev.pointerId); } catch (err) {}
+            }
+            const onMove = function (e) {
+                const maxW = Math.max(MIN_W, window.innerWidth - rect.left - 4);
+                const maxH = Math.max(MIN_H, window.innerHeight - rect.top - 4);
+                const w = Math.max(MIN_W, Math.min(startW + e.clientX - startX, maxW));
+                const h = Math.max(MIN_H, Math.min(startH + e.clientY - startY, maxH));
+                menu.style.width = w + 'px';
+                menu.style.height = h + 'px';
+                menu.style.maxHeight = 'none';
+                menu.dataset.userSized = '1';
+            };
+            const onUp = function () {
+                handle.removeEventListener('pointermove', onMove);
+                handle.removeEventListener('pointerup', onUp);
+                handle.removeEventListener('pointercancel', onUp);
+            };
+            handle.addEventListener('pointermove', onMove);
+            handle.addEventListener('pointerup', onUp);
+            handle.addEventListener('pointercancel', onUp);
+        });
+    }
+
+    function refreshModelsMenu() {
+        const menu = document.getElementById('nav3d-models-menu');
+        if (!menu) return;
+        const list = menu.querySelector('#nav3d-models-list');
+        if (!list) return;
+        const api = window.modelVisibility;
+        if (!api || typeof api.getCategories !== 'function') {
+            list.innerHTML = '<div class="nav3d-models-empty">Model list unavailable</div>';
+            return;
+        }
+        const sources = api.getCategories();
+        if (!sources.length) {
+            list.innerHTML = '<div class="nav3d-models-empty">No loaded models</div>';
+            return;
+        }
+        const modelGroups = typeof api.getModelGroups === 'function' ? api.getModelGroups() : [];
+        const groupsByCategory = {};
+        modelGroups.forEach(function (item) {
+            if (!groupsByCategory[item.category]) groupsByCategory[item.category] = [];
+            groupsByCategory[item.category].push(item);
+        });
+        list.innerHTML = '';
+        sources.forEach(function (source) {
+            const group = document.createElement('div');
+            group.className = 'nav3d-models-group';
+
+            const row = document.createElement('label');
+            row.className = 'nav3d-models-item nav3d-models-category';
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.checked = !!source.visible;
+            box.addEventListener('change', function (ev) {
+                ev.stopPropagation();
+                api.setCategoryVisible(source.id, box.checked);
+            });
+            const name = document.createElement('span');
+            name.className = 'nav3d-models-name';
+            name.textContent = source.name;
+            name.title = source.name;
+            const count = document.createElement('span');
+            count.className = 'nav3d-models-count';
+            count.textContent = String(source.count);
+            row.appendChild(box);
+            row.appendChild(name);
+            row.appendChild(count);
+            group.appendChild(row);
+
+            const categoryGroups = groupsByCategory[source.id] || [];
+            if (categoryGroups.length) {
+                const items = document.createElement('div');
+                items.className = 'nav3d-models-items';
+                categoryGroups.forEach(function (item) {
+                    const itemRow = document.createElement('label');
+                    itemRow.className = 'nav3d-models-item nav3d-models-entry';
+                    const itemBox = document.createElement('input');
+                    itemBox.type = 'checkbox';
+                    itemBox.checked = !!item.visible;
+                    itemBox.disabled = !source.visible;
+                    itemBox.addEventListener('change', function (ev) {
+                        ev.stopPropagation();
+                        if (typeof api.setGroupVisible === 'function') {
+                            api.setGroupVisible(item.id, itemBox.checked);
+                        }
+                    });
+                    const itemName = document.createElement('span');
+                    itemName.className = 'nav3d-models-name';
+                    itemName.textContent = item.name;
+                    itemName.title = item.name + ' (' + item.count + ')';
+                    const itemCount = document.createElement('span');
+                    itemCount.className = 'nav3d-models-count';
+                    itemCount.textContent = String(item.count);
+                    itemRow.appendChild(itemBox);
+                    itemRow.appendChild(itemName);
+                    itemRow.appendChild(itemCount);
+                    items.appendChild(itemRow);
+                });
+                group.appendChild(items);
+            }
+            list.appendChild(group);
+        });
+    }
+
+    function positionModelsMenu(menu, btn) {
+        const margin = 8;
+        const MIN_W = 150;
+        const MIN_H = 70;
+        if (menu.dataset.userSized === '1') {
+            const maxW = Math.max(MIN_W, window.innerWidth - margin * 2);
+            const maxH = Math.max(MIN_H, window.innerHeight - margin * 2);
+            const w = Math.max(MIN_W, Math.min(menu.offsetWidth, maxW));
+            const h = Math.max(MIN_H, Math.min(menu.offsetHeight, maxH));
+            menu.style.width = w + 'px';
+            menu.style.height = h + 'px';
+            menu.style.maxHeight = 'none';
+        } else {
+            const width = Math.min(240, Math.max(160, window.innerWidth - 16));
+            menu.style.width = width + 'px';
+        }
+        if (menu.dataset.userPlaced === '1') {
+            const w = menu.offsetWidth;
+            const h = menu.offsetHeight;
+            const left = parseFloat(menu.style.left);
+            const top = parseFloat(menu.style.top);
+            const clampedLeft = Math.max(margin, Math.min(isFinite(left) ? left : margin, window.innerWidth - w - margin));
+            const clampedTop = Math.max(margin, Math.min(isFinite(top) ? top : margin, window.innerHeight - h - margin));
+            menu.style.left = clampedLeft + 'px';
+            menu.style.top = clampedTop + 'px';
+            return;
+        }
+        const rect = btn.getBoundingClientRect();
+        const width = menu.offsetWidth;
+        let left = rect.left - width - 8;
+        if (left < margin) left = Math.min(rect.right + 8, window.innerWidth - width - margin);
+        menu.style.left = Math.max(margin, left) + 'px';
+        const maxTop = Math.max(margin, window.innerHeight - 300);
+        menu.style.top = Math.max(margin, Math.min(rect.top, maxTop)) + 'px';
+    }
+
+    /** Drag the bottom-right corner to resize the 3D navigation panel. */
+    function makePanelResizable(el) {
+        const handle = el.querySelector('.nav3d-resize');
+        if (!handle) return;
+        const MIN_W = 90;
+        const MIN_H = 50;
+        const clampPanel = function () {
+            if (el.dataset.userSized !== '1') return;
+            const rect = el.getBoundingClientRect();
+            const maxW = Math.max(MIN_W, window.innerWidth - rect.left - 2);
+            const maxH = Math.max(MIN_H, window.innerHeight - rect.top - 2);
+            el.style.width = Math.min(rect.width, maxW) + 'px';
+            el.style.height = Math.min(rect.height, maxH) + 'px';
+        };
+        window.addEventListener('resize', clampPanel);
+        handle.addEventListener('pointerdown', function (ev) {
+            if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const rect = el.getBoundingClientRect();
+            // Anchor to left/top so the right and bottom edges follow the pointer.
+            el.style.position = 'fixed';
+            el.style.left = rect.left + 'px';
+            el.style.top = rect.top + 'px';
+            el.style.right = 'auto';
+            el.style.maxHeight = 'none';
+            const startX = ev.clientX;
+            const startY = ev.clientY;
+            const startW = rect.width;
+            const startH = rect.height;
+            try { handle.setPointerCapture(ev.pointerId); } catch (e) { /* noop */ }
+            const onMove = function (e) {
+                if (e.pointerId !== ev.pointerId) return;
+                const maxW = Math.max(MIN_W, window.innerWidth - rect.left - 2);
+                const maxH = Math.max(MIN_H, window.innerHeight - rect.top - 2);
+                const w = Math.max(MIN_W, Math.min(startW + e.clientX - startX, maxW));
+                const h = Math.max(MIN_H, Math.min(startH + e.clientY - startY, maxH));
+                el.style.width = w + 'px';
+                el.style.height = h + 'px';
+                el.dataset.userSized = '1';
+            };
+            const onUp = function () {
+                handle.removeEventListener('pointermove', onMove);
+                handle.removeEventListener('pointerup', onUp);
+                handle.removeEventListener('pointercancel', onUp);
+            };
+            handle.addEventListener('pointermove', onMove);
+            handle.addEventListener('pointerup', onUp);
+            handle.addEventListener('pointercancel', onUp);
+        });
+    }
+
+    /** Build all panel buttons from BUTTONS and BUTTON_SIZE. */
+    function buildButtonsFromConfig() {
+        if (!panel) return;
+        if (Number.isFinite(Number(BUTTON_SIZE.width))) {
+            panel.style.setProperty('--nav3d-btn-w', Number(BUTTON_SIZE.width) + 'px');
+        }
+        if (Number.isFinite(Number(BUTTON_SIZE.height))) {
+            panel.style.setProperty('--nav3d-btn-h', Number(BUTTON_SIZE.height) + 'px');
+        }
+        if (Number.isFinite(Number(BUTTON_SIZE.fontSize))) {
+            panel.style.setProperty('--nav3d-btn-font', Number(BUTTON_SIZE.fontSize) + 'px');
+        }
+        const list = Array.isArray(BUTTONS) ? BUTTONS : [];
+        list.forEach(function (item) {
+            if (!item || !item.id) return;
+            const slot = document.getElementById('nav3d-slot-' + (item.slot || 'view'));
+            if (!slot) {
+                console.warn('3D navigation: unknown button slot "' + item.slot + '" for ' + item.id);
+                return;
+            }
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.id = item.id;
+            if (item.className) btn.className = item.className;
+            if (item.act) btn.setAttribute('data-act', item.act);
+            if (item.title) btn.title = item.title;
+            btn.setAttribute('aria-label', item.ariaLabel || item.title || item.id);
+            if (item.ariaPressed !== undefined) {
+                btn.setAttribute('aria-pressed', String(item.ariaPressed));
+            }
+            if (item.image) {
+                const img = document.createElement('img');
+                img.className = 'nav3d-btn-img';
+                img.src = item.image;
+                img.alt = '';
+                img.draggable = false;
+                btn.classList.add('nav3d-btn-has-image');
+                if (item.keepEmoji && item.icon) {
+                    btn.classList.add('nav3d-btn-keep-emoji');
+                    btn.appendChild(document.createTextNode(item.icon));
+                }
+                btn.appendChild(img);
+            } else if (item.icon) {
+                btn.textContent = item.icon;
+            }
+            if (item.size) {
+                if (Number.isFinite(Number(item.size.width))) {
+                    btn.style.width = Number(item.size.width) + 'px';
+                }
+                if (Number.isFinite(Number(item.size.height))) {
+                    btn.style.height = Number(item.size.height) + 'px';
+                }
+                if (Number.isFinite(Number(item.size.fontSize))) {
+                    btn.style.fontSize = Number(item.size.fontSize) + 'px';
+                }
+            }
+            slot.appendChild(btn);
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // 7. Panel markup, button builder and button handlers
+    // ------------------------------------------------------------------
     function buildPanel() {
         // --- Toggle button (separate from the panel) ---
         toggleBtn = document.createElement('div');
@@ -879,26 +1452,54 @@
             <style>
                 #nav3d-controls {
                     position: absolute; right: 8px; top: 122px; z-index: 1200;
-                    background: rgba(255,255,255,0.96); border-radius: 6px;
+                    background: rgba(255,255,255,0.96); border-radius: 5px;
                     box-shadow: 0 1px 5px rgba(0,0,0,0.2);
-                    padding: 4px; user-select: none; font-family: sans-serif;
+                    padding: 3px; user-select: none; font-family: sans-serif;
                     display: none; touch-action: none; max-height: calc(100vh - 140px);
-                    overflow-y: auto;
+                    overflow: hidden; box-sizing: border-box;
                 }
-                #nav3d-controls.nav3d-visible { display: block; }
+                #nav3d-controls.nav3d-visible { display: flex; flex-direction: column; }
+                #nav3d-controls .nav3d-body {
+                    flex: 1 1 auto; min-height: 0; overflow: auto;
+                    scrollbar-width: thin;
+                }
+                #nav3d-controls .nav3d-resize {
+                    position: absolute; right: 0; bottom: 0;
+                    width: 12px; height: 12px; cursor: nwse-resize;
+                    touch-action: none; z-index: 2;
+                    background: linear-gradient(135deg, transparent 0 45%, #999 45% 55%, transparent 55% 70%, #999 70% 80%, transparent 80%);
+                }
+                #nav3d-controls {
+                    --nav3d-btn-w: 24px; --nav3d-btn-h: 23px;
+                    --nav3d-btn-font: 12px;
+                }
                 #nav3d-controls .nav3d-grid {
-                    display: grid; grid-template-columns: repeat(3, 24px);
-                    gap: 2px; justify-items: center;
+                    display: grid; grid-template-columns: repeat(3, var(--nav3d-btn-w));
+                    gap: 1px; justify-items: center; justify-content: center;
                 }
                 #nav3d-controls button {
-                    width: 24px; height: 23px; border: 1px solid #bbb;
-                    border-radius: 4px; background: #fff; cursor: pointer;
-                    font-size: 12px; line-height: 1; padding: 0;
+                    width: var(--nav3d-btn-w); height: var(--nav3d-btn-h);
+                    border: 1px solid #bbb; border-radius: 4px; background: #fff;
+                    cursor: pointer; font-size: var(--nav3d-btn-font);
+                    line-height: 1; padding: 0;
+                }
+                #nav3d-controls button .nav3d-btn-img {
+                    width: calc(var(--nav3d-btn-w) - 4px);
+                    height: calc(var(--nav3d-btn-h) - 4px);
+                    object-fit: contain; display: block; pointer-events: none;
+                }
+                #nav3d-controls button.nav3d-btn-keep-emoji {
+                    display: inline-flex; align-items: center; justify-content: center;
+                    gap: 1px; font-size: calc(var(--nav3d-btn-font) * 0.8);
+                }
+                #nav3d-controls button.nav3d-btn-keep-emoji .nav3d-btn-img {
+                    width: calc(var(--nav3d-btn-w) * 0.4);
+                    height: calc(var(--nav3d-btn-h) * 0.4);
                 }
                 #nav3d-controls button:hover { background: #e8f0fe; }
                 #nav3d-controls button:active { background: #c8daf8; }
                 #nav3d-controls .nav3d-row2 { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 3px; justify-content: center; }
-                #nav3d-controls .nav3d-row2 button { width: 24px; height: 23px; }
+                #nav3d-controls .nav3d-row2 button { width: var(--nav3d-btn-w); height: var(--nav3d-btn-h); }
                 #nav3d-controls #nav3d-indoor-btn.nav3d-indoor-active {
                     background: #c8e6c9; border-color: #2e7d32;
                 }
@@ -908,27 +1509,106 @@
                 #nav3d-controls #nav3d-signs-btn.nav3d-signs-hidden {
                     background: #ffcdd2; border-color: #c62828;
                 }
+                #nav3d-controls #nav3d-models-btn.nav3d-models-active {
+                    background: #c8daf8; border-color: #1a73e8;
+                }
+                #nav3d-models-menu {
+                    display: none; position: fixed; z-index: 1202;
+                    background: rgba(255,255,255,0.98); border-radius: 6px;
+                    box-shadow: 0 2px 10px rgba(0,0,0,0.28);
+                    font-family: sans-serif; font-size: 11px;
+                    min-width: 150px; min-height: 70px;
+                    max-height: 320px; overflow: hidden; user-select: none;
+                    box-sizing: border-box;
+                }
+                #nav3d-models-menu.nav3d-models-visible { display: flex; flex-direction: column; }
+                #nav3d-models-menu .nav3d-models-title {
+                    flex: 0 0 auto; font-size: 10px; font-weight: bold; color: #333;
+                    margin: 0 0 4px; padding: 6px 8px 4px;
+                    border-bottom: 1px solid #ddd;
+                    cursor: move; touch-action: none;
+                }
+                #nav3d-models-menu #nav3d-models-list {
+                    flex: 1 1 auto; min-height: 0; overflow-y: auto;
+                    padding: 0 6px 6px;
+                }
+                #nav3d-models-menu .nav3d-models-resize {
+                    position: absolute; right: 0; bottom: 0;
+                    width: 14px; height: 14px; cursor: nwse-resize;
+                    touch-action: none;
+                    background:
+                        linear-gradient(135deg, transparent 0 45%, #999 45% 55%, transparent 55% 70%, #999 70% 80%, transparent 80%);
+                }
+                #nav3d-models-menu .nav3d-models-item {
+                    display: flex; align-items: center; gap: 5px;
+                    padding: 3px 2px; cursor: pointer; border-radius: 4px;
+                }
+                #nav3d-models-menu .nav3d-models-item:hover { background: #e8f0fe; }
+                #nav3d-models-menu .nav3d-models-item input {
+                    margin: 0; cursor: pointer;
+                }
+                #nav3d-models-menu .nav3d-models-name {
+                    flex: 1; min-width: 0; overflow: hidden;
+                    text-overflow: ellipsis; white-space: nowrap; color: #222;
+                }
+                #nav3d-models-menu .nav3d-models-count {
+                    color: #777; font-size: 9px;
+                }
+                #nav3d-models-menu .nav3d-models-empty {
+                    color: #777; font-style: italic; padding: 4px 2px;
+                }
+                #nav3d-models-menu .nav3d-models-group {
+                    margin-bottom: 2px;
+                }
+                #nav3d-models-menu .nav3d-models-category {
+                    font-weight: bold; color: #333;
+                    border-top: 1px solid #eee;
+                }
+                #nav3d-models-menu .nav3d-models-items {
+                    margin: 0 0 3px 12px; padding-left: 5px;
+                    border-left: 1px solid #ddd;
+                }
+                #nav3d-models-menu .nav3d-models-entry {
+                    padding: 2px;
+                }
+                #nav3d-models-menu .nav3d-models-entry input:disabled {
+                    cursor: default;
+                }
                 #nav3d-controls #nav3d-inspect-btn.nav3d-inspect-active {
                     background: #c8daf8; border-color: #1a73e8;
                 }
                 #nav3d-controls #nav3d-flat-ground-btn {
-                    font-size: 7px; letter-spacing: -0.4px;
+                    font-size: calc(var(--nav3d-btn-font) * 0.58); letter-spacing: -0.4px;
+                }
+                #nav3d-controls #nav3d-flat-ground-btn .nav3d-btn-img {
+                    width: calc(var(--nav3d-btn-w) - 2px);
+                    height: calc(var(--nav3d-btn-h) - 2px);
                 }
                 #nav3d-controls #nav3d-flat-ground-btn.nav3d-flat-ground-active {
                     background: #c8e6c9; border-color: #2e7d32;
                 }
                 #nav3d-controls .nav3d-title {
-                    text-align: center; font-size: 9px; color: #555; margin-bottom: 2px;
+                    flex: 0 0 auto; display: flex; align-items: center;
+                    justify-content: space-between; gap: 2px;
+                    font-size: 8px; color: #555; margin-bottom: 1px;
                     cursor: move; touch-action: none;
                 }
+                #nav3d-controls .nav3d-title button {
+                    width: 16px; height: 15px; font-size: 10px; padding: 0;
+                    flex: 0 0 auto; border-radius: 3px;
+                }
+                #nav3d-controls .nav3d-title button.nav3d-settings-active {
+                    background: #c8daf8; border-color: #1a73e8;
+                }
                 #nav3d-controls .nav3d-pointer-settings {
-                    border-bottom: 1px solid #ddd; margin-bottom: 3px; padding-bottom: 3px;
+                    border-bottom: 1px solid #ddd; margin-bottom: 2px; padding-bottom: 2px;
                 }
                 #nav3d-controls .nav3d-actions {
-                    display: flex; justify-content: center; gap: 2px; margin-bottom: 2px;
+                    display: flex; justify-content: center; gap: 1px; margin-bottom: 1px;
                 }
                 #nav3d-controls .nav3d-actions button {
-                    width: 24px; height: 23px; font-size: 11px;
+                    width: var(--nav3d-btn-w); height: var(--nav3d-btn-h);
+                    font-size: calc(var(--nav3d-btn-font) - 1px);
                 }
                 #nav3d-controls #nav3d-pointer-toggle {
                     border-color: #1a73e8; color: #174ea6;
@@ -949,142 +1629,185 @@
                     background: #ccf0db; border-color: #0b9c50;
                 }
                 #nav3d-controls .nav3d-pointer-setting {
-                    display: grid; grid-template-columns: 58px auto; align-items: center;
-                    gap: 2px; margin-top: 2px; font: 9px sans-serif; color: #444;
+                    display: grid; grid-template-columns: 50px auto; align-items: center;
+                    gap: 1px; margin-top: 1px; font: 8px sans-serif; color: #444;
                 }
                 #nav3d-controls .nav3d-pointer-setting select {
-                    width: 82px; height: 19px; padding: 0 2px; font-size: 9px;
+                    width: 72px; height: 17px; padding: 0 1px; font-size: 8px;
+                }
+                #nav3d-controls .nav3d-pointer-setting input[type="checkbox"] {
+                    width: 14px; height: 14px; margin: 0; padding: 0;
                 }
                 #nav3d-controls .nav3d-stepper {
                     display: flex; align-items: center; justify-content: space-between;
-                    gap: 2px; width: 82px;
+                    gap: 1px; width: 72px;
                 }
                 #nav3d-controls .nav3d-stepper button {
-                    width: 20px; height: 19px; font-size: 11px;
+                    width: 17px; height: 17px; font-size: 9px;
                 }
                 #nav3d-controls .nav3d-stepper output {
-                    min-width: 32px; text-align: center; font-size: 9px;
+                    min-width: 28px; text-align: center; font-size: 8px;
                 }
                 #nav3d-controls .nav3d-pointer-help {
-                    display: block; max-width: 150px; margin-top: 2px;
-                    text-align: center; font: 8px sans-serif; color: #666;
+                    display: block; max-width: 100%; margin: 1px auto 0;
+                    text-align: center; font: 7px sans-serif; color: #666;
+                }
+                #nav3d-controls .nav3d-tools {
+                    display: grid; grid-template-columns: repeat(4, var(--nav3d-btn-w));
+                    gap: 1px; justify-items: center; justify-content: center;
+                    margin-top: 1px;
                 }
                 #nav3d-controls .nav3d-level-select,
                 #nav3d-controls .nav3d-layer-select {
-                    display: flex; align-items: center; gap: 3px; margin-top: 2px;
-                    font: 9px sans-serif; color: #444;
+                    display: flex; align-items: center; gap: 2px; margin-top: 1px;
+                    font: 8px sans-serif; color: #444;
                 }
                 #nav3d-controls .nav3d-level-select select,
                 #nav3d-controls .nav3d-layer-select select {
-                    min-width: 78px; max-width: 110px; height: 19px; padding: 0 2px;
-                    font-size: 9px; border: 1px solid #bbb; border-radius: 4px; background: #fff;
+                    min-width: 66px; max-width: 92px; height: 17px; padding: 0 1px;
+                    font-size: 8px; border: 1px solid #bbb; border-radius: 4px; background: #fff;
                 }
             </style>
-            <div class="nav3d-title" title="Drag to move">⠿ 3D navigation</div>
+            <div class="nav3d-title" title="3D navigation (drag to move)">
+                <span>⠿ 3D</span>
+                <button id="nav3d-settings-toggle" type="button" title="Show / hide settings" aria-label="Show / hide settings" aria-pressed="false">+</button>
+            </div>
+            <div class="nav3d-body">
             <div class="nav3d-pointer-settings">
-                <div class="nav3d-actions">
-                    <button id="nav3d-panoramax-btn" type="button" aria-label="Panoramax" aria-pressed="false" title="Panoramax pictures, synced with the 3D view">P</button>
-                    <button id="nav3d-mapillary-btn" type="button" aria-label="Mapillary" aria-pressed="false" title="Mapillary pictures, synced with the 3D view">M</button>
+                <div class="nav3d-actions" id="nav3d-slot-streetview"></div>
+                <div class="nav3d-settings" id="nav3d-settings-panel" style="display:none">
+                    <label class="nav3d-pointer-setting">
+                        Mode
+                        <select id="nav3d-pointer-mode" aria-label="Pointer navigation mode">
+                            <option value="walk">Walk</option>
+                            <option value="fly">Car / drone</option>
+                        </select>
+                    </label>
+                    <label class="nav3d-pointer-setting">
+                        Button strength
+                        <span class="nav3d-stepper">
+                            <button id="nav3d-strength-down" type="button" aria-label="Decrease button strength">−</button>
+                            <output id="nav3d-button-strength-value">100%</output>
+                            <button id="nav3d-strength-up" type="button" aria-label="Increase button strength">+</button>
+                        </span>
+                    </label>
+                    <label class="nav3d-pointer-setting">
+                        Speed
+                        <span class="nav3d-stepper">
+                            <button id="nav3d-speed-down" type="button" aria-label="Decrease pointer speed">−</button>
+                            <output id="nav3d-pointer-speed-value">2 m/s</output>
+                            <button id="nav3d-speed-up" type="button" aria-label="Increase pointer speed">+</button>
+                        </span>
+                    </label>
+                    <label class="nav3d-pointer-setting" id="nav3d-pointer-walk-height-setting">
+                        Walk height
+                        <select id="nav3d-pointer-walk-height" aria-label="Walking camera height above ground">
+                            <option value="0.4">Low clearance</option>
+                            <option value="1">Low</option>
+                            <option value="1.7" selected>Normal</option>
+                            <option value="2.4">High</option>
+                        </select>
+                    </label>
+                    <label class="nav3d-pointer-setting" id="nav3d-pointer-height-setting" style="display:none">
+                        Flight height
+                        <select id="nav3d-pointer-height" aria-label="Flight height above ground">
+                            <option value="0.5">Near ground</option>
+                            <option value="2">Street</option>
+                            <option value="30">Low</option>
+                            <option value="300">Sky</option>
+                            <option value="800">High sky</option>
+                        </select>
+                    </label>
+                    <label class="nav3d-level-select" style="display:none">
+                        Level
+                        <select id="nav3d-level-select" aria-label="Select indoor level"></select>
+                    </label>
+                    <label class="nav3d-level-select" id="nav3d-indoor-opacity-row" style="display:none">
+                        Opacity
+                        <select id="nav3d-indoor-opacity" aria-label="Opacity of indoor surfaces">
+                            <option value="100" selected>100%</option>
+                            <option value="90">90%</option>
+                            <option value="80">80%</option>
+                            <option value="70">70%</option>
+                            <option value="60">60%</option>
+                            <option value="50">50%</option>
+                            <option value="40">40%</option>
+                            <option value="30">30%</option>
+                            <option value="20">20%</option>
+                            <option value="10">10%</option>
+                            <option value="0">0%</option>
+                        </select>
+                    </label>
+                    <label class="nav3d-layer-select">
+                        Layer
+                        <select id="nav3d-layer-select" aria-label="Select OSM layer"></select>
+                    </label>
+                    <label class="nav3d-pointer-setting">
+                        Sign mode
+                        <select id="nav3d-sign-mode" aria-label="Sign mode">
+                            <option value="full">Full</option>
+                            <option value="minimal">Minimal</option>
+                        </select>
+                    </label>
+                    <label class="nav3d-pointer-setting">
+                        Name lines
+                        <select id="nav3d-sign-name-lines" aria-label="Maximum sign name lines">
+                            <option value="0">All</option>
+                            <option value="1">1</option>
+                            <option value="2">2</option>
+                            <option value="3">3</option>
+                            <option value="4">4</option>
+                        </select>
+                    </label>
+                    <label class="nav3d-pointer-setting">
+                        Desc. lines
+                        <select id="nav3d-sign-desc-lines" aria-label="Maximum sign description lines">
+                            <option value="0">All</option>
+                            <option value="1">1</option>
+                            <option value="2">2</option>
+                            <option value="3">3</option>
+                            <option value="4">4</option>
+                            <option value="5">5</option>
+                        </select>
+                    </label>
+                    <label class="nav3d-pointer-setting">
+                        Description
+                        <input id="nav3d-sign-description" type="checkbox" aria-label="Show sign description">
+                    </label>
+                    <label class="nav3d-pointer-setting">
+                        Ref
+                        <input id="nav3d-sign-ref" type="checkbox" aria-label="Show sign ref">
+                    </label>
+                    <label class="nav3d-pointer-setting">
+                        Operator
+                        <input id="nav3d-sign-operator" type="checkbox" aria-label="Show sign operator">
+                    </label>
                 </div>
-                <label class="nav3d-pointer-setting">
-                    Mode
-                    <select id="nav3d-pointer-mode" aria-label="Pointer navigation mode">
-                        <option value="walk">Walk</option>
-                        <option value="fly">Car / drone</option>
-                    </select>
-                </label>
-                <label class="nav3d-pointer-setting">
-                    Button strength
-                    <span class="nav3d-stepper">
-                        <button id="nav3d-strength-down" type="button" aria-label="Decrease button strength">−</button>
-                        <output id="nav3d-button-strength-value">100%</output>
-                        <button id="nav3d-strength-up" type="button" aria-label="Increase button strength">+</button>
-                    </span>
-                </label>
-                <label class="nav3d-pointer-setting">
-                    Speed
-                    <span class="nav3d-stepper">
-                        <button id="nav3d-speed-down" type="button" aria-label="Decrease pointer speed">−</button>
-                        <output id="nav3d-pointer-speed-value">2 m/s</output>
-                        <button id="nav3d-speed-up" type="button" aria-label="Increase pointer speed">+</button>
-                    </span>
-                </label>
-                <label class="nav3d-pointer-setting" id="nav3d-pointer-walk-height-setting">
-                    Walk height
-                    <select id="nav3d-pointer-walk-height" aria-label="Walking camera height above ground">
-                        <option value="0.4">Low clearance</option>
-                        <option value="1">Low</option>
-                        <option value="1.7" selected>Normal</option>
-                        <option value="2.4">High</option>
-                    </select>
-                </label>
-                <label class="nav3d-pointer-setting" id="nav3d-pointer-height-setting" style="display:none">
-                    Flight height
-                    <select id="nav3d-pointer-height" aria-label="Flight height above ground">
-                        <option value="0.5">Near ground</option>
-                        <option value="2">Street</option>
-                        <option value="30">Low</option>
-                        <option value="300">Sky</option>
-                        <option value="800">High sky</option>
-                    </select>
-                </label>
-				<button id="nav3d-pointer-toggle" type="button" aria-label="Enable pointer" title="Enable pointer" aria-pressed="false">P</button>
-                    <button id="nav3d-recover-view" type="button" aria-label="Return to last safe view" title="Return to last safe view">↩</button>
-                <button data-act="zoom-in"  title="Zoom in">&#10133;</button>
-                <button data-act="zoom-out" title="Zoom out">&#10134;</button>
-
+                <div class="nav3d-tools" id="nav3d-slot-pointer"></div>
                 <small class="nav3d-pointer-help">WASD / arrows move · drag to look · Q/E change fly height</small>
-				
-				                <button data-act="roll-left" title="Roll left">&#8634;</button>
-                <button data-act="roll-right" title="Roll right">&#8635;</button>
-                <button id="nav3d-inspect-btn" type="button" aria-label="Inspect 3D object" aria-pressed="false" title="Inspect object (click a 3D object)">&#128269;</button>
-                <button id="nav3d-indoor-btn" title="Show / hide indoor view (Simple Indoor Tagging)">&#127963;</button>
-                <button id="nav3d-buildings-btn" type="button" aria-label="Hide buildings from OSM and GeoJSON" aria-pressed="false" title="Hide buildings from OSM and GeoJSON">&#127961;</button>
-                <button id="nav3d-signs-btn" type="button" aria-label="Hide signs and house numbers" aria-pressed="false" title="Hide signs and house numbers">&#127991;</button>
-                <button id="nav3d-flat-ground-btn" type="button" aria-label="Disable DEM and flatten ground" aria-pressed="false" title="Disable DEM and flatten ground">DEM OFF</button>
-				
+                <div class="nav3d-tools" id="nav3d-slot-view"></div>
             </div>
-			<label class="nav3d-level-select" style="display:none">
-                Level
-                <select id="nav3d-level-select" aria-label="Select indoor level"></select>
-            </label>
-            <label class="nav3d-level-select" id="nav3d-indoor-opacity-row" style="display:none">
-                Opacity
-                <select id="nav3d-indoor-opacity" aria-label="Opacity of indoor surfaces">
-                    <option value="100" selected>100%</option>
-                    <option value="90">90%</option>
-                    <option value="80">80%</option>
-                    <option value="70">70%</option>
-                    <option value="60">60%</option>
-                    <option value="50">50%</option>
-                    <option value="40">40%</option>
-                    <option value="30">30%</option>
-                    <option value="20">20%</option>
-                    <option value="10">10%</option>
-                    <option value="0">0%</option>
-                </select>
-            </label>
-            <label class="nav3d-layer-select">
-                Layer
-                <select id="nav3d-layer-select" aria-label="Select OSM layer"></select>
-            </label>
-            <div class="nav3d-grid">
-			<button data-act="rot-right"  title="Rotate left">&#8624;</button>
-                <button data-act="up"        title="Pan forward (hold to keep moving)">&#9650;</button>
-                <button data-act="rot-left" title="Rotate right">&#8625;</button>
-				<button data-act="left"      title="Pan left">&#9664;</button>
-                <button data-act="reset"     title="Reset: north up, 45&#176; tilt">&#8682;</button>
-                <button data-act="right"     title="Pan right">&#9654;</button>
-                <button data-act="tilt-up"   title="Tilt up (more horizontal)">&#8593;&#771;</button>
-                <button data-act="down"      title="Pan backward">&#9660;</button>
-                <button data-act="tilt-down" title="Tilt down (more top-down)">&#8595;&#771;</button>
-            </div>
+            <div class="nav3d-grid" id="nav3d-slot-grid"></div>
             <div class="nav3d-row2">
 			
             </div>
-            
+            </div>
+            <div class="nav3d-resize" title="Drag to resize"></div>
         `;
         document.body.appendChild(panel);
+        buildButtonsFromConfig();
+        makePanelResizable(panel);
+        const settingsToggle = panel.querySelector('#nav3d-settings-toggle');
+        const settingsPanel = panel.querySelector('#nav3d-settings-panel');
+        if (settingsToggle && settingsPanel) {
+            settingsToggle.addEventListener('click', function (ev) {
+                ev.stopPropagation();
+                const open = settingsPanel.style.display === 'none';
+                settingsPanel.style.display = open ? 'block' : 'none';
+                settingsToggle.setAttribute('aria-pressed', String(open));
+                settingsToggle.classList.toggle('nav3d-settings-active', open);
+            });
+        }
         // The panel is pinned to a corner by the styles above and can end up
         // over the stats panel; dragging it moves it out of the way.
         if (window.panelDrag) {
@@ -1092,7 +1815,7 @@
             // padding and the gaps between rows all move it. Buttons and
             // selects keep their own behaviour, so the pad still works.
             window.panelDrag.makeDraggable(panel, panel, {
-                skip: 'button, select, option, input, textarea, output',
+                skip: 'button, select, option, input, textarea, output, .nav3d-resize',
             });
         }
         const pointerToggle = panel.querySelector('#nav3d-pointer-toggle');
@@ -1200,6 +1923,72 @@
                 }
             });
         }
+        // Sign options: full/minimal mode and line limits.
+        const signModeSelect = panel.querySelector('#nav3d-sign-mode');
+        const signNameLinesSelect = panel.querySelector('#nav3d-sign-name-lines');
+        const signDescLinesSelect = panel.querySelector('#nav3d-sign-desc-lines');
+        const signDescriptionBox = panel.querySelector('#nav3d-sign-description');
+        const signRefBox = panel.querySelector('#nav3d-sign-ref');
+        const signOperatorBox = panel.querySelector('#nav3d-sign-operator');
+        const setSelectValue = function (select, value) {
+            if (!select) return;
+            select.value = String(value);
+            if (select.value !== String(value)) select.value = '0';
+        };
+        const signsConfig = window.poiSigns && window.poiSigns.config;
+        if (signsConfig) {
+            if (signModeSelect) {
+                setSelectValue(signModeSelect,
+                    signsConfig.signMode === 'minimal' ? 'minimal' : 'full');
+            }
+            if (signNameLinesSelect) {
+                setSelectValue(signNameLinesSelect,
+                    signsConfig.maxNameLines === undefined ? 0 : signsConfig.maxNameLines);
+            }
+            if (signDescLinesSelect) {
+                setSelectValue(signDescLinesSelect,
+                    signsConfig.maxDescriptionLines === undefined ? 0 : signsConfig.maxDescriptionLines);
+            }
+            if (signDescriptionBox) {
+                signDescriptionBox.checked = signsConfig.showDescription !== false;
+            }
+            if (signRefBox) {
+                signRefBox.checked = signsConfig.showRef !== false;
+            }
+            if (signOperatorBox) {
+                signOperatorBox.checked = signsConfig.showOperator !== false;
+            }
+        }
+        const applySignOptions = function () {
+            const signs = window.poiSigns;
+            if (!signs || !signs.config) return;
+            if (signModeSelect) signs.config.signMode = signModeSelect.value;
+            if (signNameLinesSelect) {
+                signs.config.maxNameLines = Number(signNameLinesSelect.value) || 0;
+            }
+            if (signDescLinesSelect) {
+                signs.config.maxDescriptionLines = Number(signDescLinesSelect.value) || 0;
+            }
+            if (signDescriptionBox) signs.config.showDescription = signDescriptionBox.checked;
+            if (signRefBox) signs.config.showRef = signRefBox.checked;
+            if (signOperatorBox) signs.config.showOperator = signOperatorBox.checked;
+            if (typeof signs.invalidateCache === 'function') signs.invalidateCache();
+            else if (typeof signs.refresh === 'function') signs.refresh();
+            if (window.modelRenderer &&
+                typeof window.modelRenderer.refreshPoiSigns === 'function') {
+                window.modelRenderer.refreshPoiSigns();
+            }
+        };
+        [signModeSelect, signNameLinesSelect, signDescLinesSelect,
+            signDescriptionBox, signRefBox, signOperatorBox].forEach(function (select) {
+            if (!select) return;
+            ['change', 'input'].forEach(function (eventName) {
+                select.addEventListener(eventName, function (ev) {
+                    ev.stopPropagation();
+                    applySignOptions();
+                });
+            });
+        });
         // Indoor view toggle: plain click — excluded from nav gestures below
         // (the button carries no data-act, and the handler ignores it too)
         const indoorBtn = panel.querySelector('#nav3d-indoor-btn');
@@ -1262,6 +2051,52 @@
                     const visible = renderer.areSignsVisible();
                     renderer.setSignsVisible(!visible);
                     updateSignsButton(visible);
+                });
+            }
+        }
+        const modelsBtn = panel.querySelector('#nav3d-models-btn');
+        if (modelsBtn) {
+            const modelsMenu = ensureModelsMenu();
+            let modelsMenuOpen = false;
+            const closeModelsMenu = function () {
+                modelsMenuOpen = false;
+                modelsMenu.classList.remove('nav3d-models-visible');
+                modelsBtn.classList.remove('nav3d-models-active');
+                modelsBtn.setAttribute('aria-pressed', 'false');
+            };
+            window._closeNav3dModelsMenu = closeModelsMenu;
+            const openModelsMenu = function () {
+                modelsMenuOpen = true;
+                modelsMenu.classList.add('nav3d-models-visible');
+                refreshModelsMenu();
+                positionModelsMenu(modelsMenu, modelsBtn);
+                modelsBtn.classList.add('nav3d-models-active');
+                modelsBtn.setAttribute('aria-pressed', 'true');
+            };
+            if (!window.modelVisibility) {
+                modelsBtn.disabled = true;
+                console.error('3D navigation: model visibility controls are unavailable');
+            } else {
+                modelsBtn.addEventListener('click', function (ev) {
+                    ev.stopPropagation();
+                    if (modelsMenuOpen) closeModelsMenu(); else openModelsMenu();
+                });
+                modelsMenu.addEventListener('click', function (ev) {
+                    ev.stopPropagation();
+                });
+                document.addEventListener('click', function () {
+                    if (modelsMenuOpen) closeModelsMenu();
+                });
+                document.addEventListener('keydown', function (ev) {
+                    if (modelsMenuOpen && ev.key === 'Escape') closeModelsMenu();
+                });
+                ['modelSourcesChanged', 'modelVisibilityChanged'].forEach(function (name) {
+                    window.addEventListener(name, function () {
+                        if (modelsMenuOpen) refreshModelsMenu();
+                    });
+                });
+                window.addEventListener('resize', function () {
+                    if (modelsMenuOpen) positionModelsMenu(modelsMenu, modelsBtn);
                 });
             }
         }
@@ -1331,6 +2166,9 @@
         window.addEventListener('pointercancel', onRelease);
     }
 
+    // ------------------------------------------------------------------
+    // 8. Panel visibility and startup
+    // ------------------------------------------------------------------
     function updateVisibility() {
         if (!panel) buildPanel();
         const active = is3dActive();
@@ -1343,6 +2181,7 @@
             panel.classList.remove('nav3d-visible');
             userHidden = false;
             stopNav();
+            if (window._closeNav3dModelsMenu) window._closeNav3dModelsMenu();
             // The street-view windows stay open in 2D on purpose.
         } else if (!userHidden) {
             // Entering 3D for the first time – auto-show the panel

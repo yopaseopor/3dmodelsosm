@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <title>Return to safe view</title>
+  <rect x="0" y="0" width="24" height="24" rx="3" fill="#e8f0fe"/>
+  <path d="M9 6 L4 11 L9 16" fill="none" stroke="#1a73e8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4 11 H14 C17.3 11 20 13.7 20 17" fill="none" stroke="#1a73e8" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

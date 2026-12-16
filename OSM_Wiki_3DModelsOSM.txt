@@ -1,0 +1,291 @@
+{{Software
+|name=3DModelsOSM
+|author=yopaseopor and contributors
+|wiki=
+|web=https://yopaseopor.github.io/3dmodelsosm
+|repo=https://github.com/yopaseopor/3dmodelsosm
+|platform=Web
+|code=JavaScript
+|framework=OpenLayers, CesiumJS
+|input=OpenStreetMap data
+|output=Interactive 3D map
+|languages=11 (ca, es, en, fr, it, de, da, eu, gl, an, ast)
+|genre=Viewer, 3D
+|license=GNU GPL v2
+|version=
+|description=Generic 3D model renderer proof of concept that shows OpenStreetMap data as 3D objects on a globe
+}}
+
+'''3DModelsOSM''' ([https://yopaseopor.github.io/3dmodelsosm yopaseopor.github.io/3dmodelsosm]) is a web-based 3D renderer and proof of concept. It reads OpenStreetMap data and shows it as 3D objects on a real terrain globe: street furniture, trees, roads, buildings, barriers, indoor rooms and landmarks.
+
+The project is in alpha state. It runs fully in the browser. It has no backend, no database and no build step. OpenLayers draws the 2D map and CesiumJS draws the 3D globe. The source code is on [https://github.com/yopaseopor/3dmodelsosm GitHub] under the GNU GPL v2. You can fork it and replace the models and textures with your own.
+
+The [https://community.openstreetmap.org/t/introducing-3dmodelsosm-render-3d-models-with-osm-data/143494 announcement thread] is on the OpenStreetMap Community Forum.
+
+== How it works ==
+
+There are three ways to put data into the 3D scene:
+
+* Search a tag in Overpass (for example {{tag|amenity|bench}}) and render all matches.
+* Use the GeoJSON packs in the sidebar, or a custom Overpass query for a group of tags or a place.
+* Load your own GeoJSON file and, if you want, your own GeoTIFF elevation file.
+
+Then click the cube button in the top-right corner (or the '''3D Models''' button in the sidebar) to enter 3D mode.
+
+== Features ==
+
+=== Search and data tools ===
+
+* Key and value search with [[Taginfo]] autocomplete.
+* Node, way and relation filters.
+* Seven public Overpass servers, selectable in the interface, with fallback and configurable timeout.
+* GeoJSON downloader for the current map view, from zoom 18.
+* GeoJSON loader for local files (<kbd>Ctrl</kbd>+<kbd>G</kbd>), with a layer list and zoom to layer.
+* [[Nominatim]] place search and [[OSRM]] routing for car, bike and foot, with GPX export.
+* Permalinks that keep the active tag queries and the map view in the URL.
+* 11 interface languages, with tag descriptions from CSV files in the same language.
+
+=== 3D rendering ===
+
+* '''Point models''' for street furniture, trees, doors, entrances, traffic signs and landmarks.
+* '''Line repetitions''' for models repeated along ways: kerbs, fences, walls, guard rails, road surfaces, steps, railways and streams.
+* '''Area repetitions and textures''' for parking areas, roads, footways, crossings, playgrounds, grass, water and platforms.
+* '''Buildings''' cut from footprints, with support for {{Key|building:part}}, heights and roofs (see the table below).
+* '''Indoor view''' from [[Simple Indoor Tagging]]: rooms, corridors, walls, floor plates, doors, windows, stairs, elevators, level-tagged POIs and opacity control.
+* '''POI signs''' made from coloured plaques with emoji, name, ref, OSM tag and a localized tag description. House numbers become blue address labels.
+* '''[[3D Model Repository]]''' (3DMR) layer: browse models near the current view, load them in 3D, rotate them, change their height and export them as GeoJSON.
+* '''Terrain''': global DEM from Mapterhorn, optional local GeoTIFF elevation, model tilt on slopes and re-seating when terrain tiles refine. '''DEM OFF''' flattens the ground.
+* '''Zone overrides''': model, texture and sign tables can use a GeoJSON polygon to change how a tag looks inside one area.
+* '''Object inspector''': click a 3D object to read its OSM tags in a draggable popup.
+* '''3D navigation panel''': pan, rotate, roll, tilt, zoom, walk or fly pointer mode, layer selector, and toggles for buildings, signs and house numbers, indoor view, DEM and model types (models, line repetitions, area repetitions, area textures).
+
+=== Performance ===
+
+Large files are split into time slices so the tab stays usable. Models load near the camera, unload far away and share a live primitive budget (60,000 by default). A central memory panel shows the size and percentage of each cache. GeoJSON parsing runs in a Web Worker.
+
+== Rendered tags ==
+
+The lists below show common tags. The full catalogue and the model mappings are in the [https://github.com/yopaseopor/3dmodelsosm repository].
+
+=== Buildings ===
+
+Buildings are drawn from {{Key|building}} footprints and support these tags:
+
+{| class="wikitable"
+|-
+! Tag
+! Effect
+|-
+| {{Key|building:part}}
+| Parts carry the volume. A building outline that contains parts is not extruded.
+|-
+| {{Key|height}}, {{Key|building:height}}
+| Total height, roof included.
+|-
+| {{Key|min_height}}, {{Key|building:min_level}}
+| Bottom of the building above the ground.
+|-
+| {{Key|building:levels}}
+| Number of floors. Used when no height is given and to set the floor height.
+|-
+| {{Key|building:colour}}, {{Key|building:material}}
+| Wall colour and material.
+|-
+| {{Key|roof:shape}}
+| Roof form: gabled, hipped, pyramidal, skillion, gambrel, mansard, saltbox, half-hipped, butterfly, crosspitched, dome and others.
+|-
+| {{Key|roof:height}}, {{Key|roof:levels}}
+| Roof height.
+|-
+| {{Key|roof:colour}}, {{Key|roof:material}}, {{Key|roof:texture}}
+| Roof appearance.
+|-
+| {{Key|roof:direction}}, {{Key|roof:orientation}}
+| Roof direction and ridge orientation.
+|-
+| {{Key|layer}}
+| Vertical stacking, including underground parts.
+|}
+
+=== Indoor ===
+
+The indoor view follows [[Simple Indoor Tagging]]:
+
+* {{Tag|indoor|room}}, {{Tag|indoor|area}} and {{Tag|indoor|corridor}} with {{Key|level}} become room volumes.
+* {{Tag|indoor|wall}} ways and areas, and {{Tag|indoor|level}} floor plates.
+* {{Key|height}} and {{Key|min_height}} for room height.
+* {{Tag|highway|steps}} and {{Tag|highway|elevator}} with a level range, plus {{Tag|indoor|door}}, {{Key|door}} and {{Key|window}} nodes.
+* {{Key|repeat_on}} to repeat an object on several levels.
+* {{Key|min_level}} and {{Key|max_level}} for buildings without mapped rooms.
+* {{Key|level}} lists and ranges, for example {{Value|1;2}}, {{Value|-1-5}} and {{Value|-4--2}}.
+
+=== Point models (examples) ===
+
+{| class="wikitable"
+|-
+! Tag
+! Model
+|-
+| {{Tag|amenity|bench}}
+| Bench
+|-
+| {{Tag|amenity|bicycle_parking}}
+| Bike rack
+|-
+| {{Tag|amenity|waste_basket}}
+| Litter bin
+|-
+| {{Tag|amenity|drinking_water}}
+| Drinking fountain
+|-
+| {{Tag|amenity|post_box}}
+| Mailbox
+|-
+| {{Tag|amenity|charging_station}}
+| EV charger
+|-
+| {{Tag|emergency|defibrillator}}
+| AED cabinet
+|-
+| {{Tag|highway|bus_stop}}
+| Bus shelter
+|-
+| {{Tag|highway|street_lamp}}
+| Street lamp
+|-
+| {{Tag|highway|traffic_signals}}
+| Traffic light
+|-
+| {{Tag|highway|speed_camera}}
+| Speed camera
+|-
+| {{Tag|highway|elevator}}
+| Elevator
+|-
+| {{Tag|natural|tree}}
+| Tree
+|-
+| {{Tag|power|pole}}, {{Tag|power|tower}}
+| Power pole, pylon
+|-
+| {{Tag|door|hinged}}, {{Tag|door|sliding}}, {{Tag|door|revolving}}, {{Tag|door|yes}}
+| Door models
+|-
+| {{Tag|entrance|yes}}, {{Tag|entrance|garage}}
+| Entrance, garage door
+|-
+| {{Tag|playground|slide}}, {{Tag|playground|swing}}, {{Tag|playground|springy}}
+| Playground equipment
+|-
+| {{Key|recycling:plastic}}, {{Key|recycling:glass}}, {{Key|recycling:paper}}
+| Recycling containers
+|-
+| {{Tag|vending|parking_tickets}}
+| Parking ticket machine
+|-
+| {{Tag|manhole|drain}}
+| Manhole cover
+|-
+| {{Key|addr:housenumber}}
+| Door-height address label
+|-
+| {{Key|wikidata}} / {{Key|name}}
+| Barcelona landmarks (Sagrada Família, Casa Batlló, Casa Milà, Torre Glòries, Hotel Arts, Torre Mapfre)
+|}
+
+=== Line repetitions (examples) ===
+
+* {{Tag|highway|footway}}, {{Tag|highway|cycleway}}, {{Tag|highway|residential}}, {{Tag|highway|path}}, {{Tag|highway|track}}: surfaces.
+* {{Tag|highway|steps}}, with {{Tag|handrail|yes}} or {{Key|conveying}} for handrails, escalators and travelators.
+* {{Tag|barrier|kerb}}, {{Tag|barrier|wall}}, {{Tag|barrier|retaining_wall}}, {{Tag|barrier|fence}}, {{Tag|barrier|guard_rail}}.
+* {{Tag|railway|rail}}, {{Tag|public_transport|platform}}, {{Tag|waterway|stream}}, {{Tag|waterway|drain}}.
+* {{Key|road_markings}} with {{Key|stroke}} (for example {{Value|edge_line}} + {{Value|solid}}).
+
+=== Area repetitions and textures (examples) ===
+
+* {{Tag|amenity|parking}}, {{Tag|amenity|parking_space}}, {{Tag|amenity|motorcycle_parking}}.
+* {{Key|area:highway}} for roads, footways, crossings, cycleways and steps.
+* {{Tag|leisure|garden}}, {{Tag|natural|grassland}}, {{Tag|leisure|playground}}, {{Tag|natural|wood}}, {{Tag|waterway|stream}}.
+* {{Tag|public_transport|platform}} and {{Tag|area:barrier|kerb}}.
+* {{Tag|road_marking|restriction}} and {{Key|road_restriction}}.
+
+== Usage ==
+
+Use the URL parameters to open a preset view or query:
+
+{| class="wikitable"
+|-
+! Parameter
+! Meaning
+|-
+| {{Code|?lat=}}, {{Code|?lon=}}, {{Code|?zoom=}}
+| Initial map view
+|-
+| {{Code|?base=N}}
+| Basemap index
+|-
+| {{Code|?lang=ca}}
+| Interface language
+|-
+| {{Code|?key=amenity&value=bench}}
+| Pre-fill a tag query
+|-
+| {{Code|?tag=amenity:bench[nwr]}}
+| Pre-fill a tag query with element types
+|-
+| {{Code|?primitives=60000}}
+| Override the live 3D primitive budget
+|-
+| {{Code|#map=zoom/lat/lon/rotation}}
+| Hash form of the map view
+|}
+
+Keyboard shortcuts: <kbd>Ctrl</kbd>+<kbd>G</kbd> opens the GeoJSON loader, <kbd>Ctrl</kbd>+<kbd>T</kbd> opens the Terrain Control panel. In pointer mode, use <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or the arrow keys to move, drag to look, and <kbd>Q</kbd> / <kbd>E</kbd> to change the flight height.
+
+== Mapping notes ==
+
+* More detailed mapping gives a better 3D result. Add heights, {{Key|building:levels}}, {{Key|roof:shape}} and {{Key|building:part}} where you know them.
+* Add {{Key|level}} to indoor objects, and {{Tag|door}} or {{Tag|entrance}} to doors.
+* For heavy tag searches, zoom in or use the GeoJSON downloader instead of querying a whole city.
+* Mapillary imagery needs a free client token in {{Code|src/config.js}}. Panoramax needs no key.
+
+== Limitations ==
+
+* Alpha proof of concept. It is not a full renderer like Streets.gl.
+* Models and textures are generic. You can fork the repository to change them.
+* Large GeoJSON files use much memory. Keep files small or reload after heavy sessions.
+* A tag without a model or texture can still be queried, but it is shown as a plain marker or outline.
+
+== Contributing ==
+
+The repository has no build step. Fork it, edit the files and open a pull request on GitHub.
+
+* Models are GLB or glTF files in {{Code|src/models/}}.
+* Point mappings are in {{Code|src/models.js}}, line mappings in {{Code|src/line_repetition.js}}, area mappings in {{Code|src/area_repetition.js}}.
+* Facing rules are in {{Code|src/model_orientation.js}}.
+* Translations are in {{Code|src/i18n/}} and CSV files in the repository root.
+
+== Data sources ==
+
+* [[OpenStreetMap]] data and [[Overpass API]] queries
+* [[Taginfo]] for key and value lists
+* [[Nominatim]] for search
+* [[OSRM]] for routing
+* [[3D Model Repository]] for community models
+* Mapterhorn for global terrain
+* [[Mapillary]] and [[Panoramax]] for street imagery
+
+== See also ==
+
+* [[3D Development]]
+* [[Simple 3D Buildings]]
+* [[Simple Indoor Tagging]]
+* [[3D Model Repository]]
+* [[List of OSM-based services]]
+* [https://github.com/yopaseopor/3dmodelsosm Source code on GitHub]
+
+[[Category:Software]]
+[[Category:Web software]]
+[[Category:Slippy map]]
+[[Category:3D]]
+[[Category:GPL]]

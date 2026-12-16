@@ -378,6 +378,18 @@ class GeoJSONLoader {
                                     if (isClosed) {
                                         loaderLog(`Feature ${index}: Closed LineString detected, treating as area`);
                                     }
+
+                                    // An area takes its heading from the ways
+                                    // around it, not from its own outline (a
+                                    // fuel pump is a small closed way). See
+                                    // resolveAreaBearing in models.js.
+                                    if (geometryType === 'area' && wayCoordinates &&
+                                        window.models && window.models.getAreaCenterLonLat) {
+                                        orientationContext = {
+                                            pointLonLat: window.models.getAreaCenterLonLat(wayCoordinates),
+                                            allFeatures: features
+                                        };
+                                    }
                                 } else if (geomType === 'Point') {
                                     // The rules in model_orientation.js decide what this point
                                     // turns to face; here we only say where it is.
@@ -400,6 +412,28 @@ class GeoJSONLoader {
                                     geometryType = 'line';
                                 } else if (geomType === 'Polygon' || geomType === 'MultiPolygon') {
                                     geometryType = 'area';
+                                    // A room is drawn as an area, and an indoor
+                                    // model on it needs its outline to turn by.
+                                    // The outer ring gives it: its centre is the
+                                    // point to look from, and its longest edge
+                                    // is the line of the room itself (see
+                                    // resolveAreaBearing). Kept in the context,
+                                    // not in wayCoordinates: other code reads
+                                    // those as "the polygon has no way".
+                                    const polygons = geomType === 'Polygon'
+                                        ? [geometry.getCoordinates()]
+                                        : geometry.getCoordinates();
+                                    const outer = polygons && polygons[0] && polygons[0][0];
+                                    if (outer && outer.length >= 3) {
+                                        const ring = outer.map(coord => ol.proj.transform(
+                                            coord, window.map.getView().getProjection(), 'EPSG:4326'));
+                                        orientationContext = {
+                                            pointLonLat: window.models && window.models.getAreaCenterLonLat
+                                                ? window.models.getAreaCenterLonLat(ring) : null,
+                                            allFeatures: features,
+                                            areaOutline: ring
+                                        };
+                                    }
                                 }
                             }
 

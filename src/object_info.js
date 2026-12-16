@@ -37,6 +37,35 @@
         isBuilding: true
     };
 
+    // Renderer keys about repetition and models. They are not OSM tags, and
+    // they are listed at the bottom of the popup in their own block.
+    var REPETITION_KEY_PATTERNS = [
+        /^repetition_\d+/i,
+        /^fence_repetition_\d+/i,
+        /^model/i,
+        /^bridgeRef/i,
+        /^underBridge/i,
+        /^fixedGeometry$/i,
+        /^wayModels$/i,
+        /^buildingHeight$/i,
+        /^buildingExtrusionDisabled$/i,
+        /^extrudedBuilding/i,
+        /^areaEntity$/i,
+        /^osm3dModel$/i
+    ];
+
+    function isInternalKey(key) {
+        return !key || String(key).charAt(0) === '_';
+    }
+
+    function isRepetitionKey(key) {
+        if (!key) return false;
+        for (var i = 0; i < REPETITION_KEY_PATTERNS.length; i++) {
+            if (REPETITION_KEY_PATTERNS[i].test(key)) return true;
+        }
+        return false;
+    }
+
     var PRIMARY_KEYS = [
         'indoor', 'area:highway', 'building', 'highway', 'amenity', 'shop',
         'tourism', 'leisure', 'landuse', 'natural', 'public_transport',
@@ -49,6 +78,7 @@
     var titleEl = null;
     var subtitleEl = null;
     var tagsEl = null;
+    var repetitionEl = null;
     var hintEl = null;
     var handler = null;
     var handlerScene = null;
@@ -69,6 +99,7 @@
     function mergeScalars(target, source) {
         if (!source || typeof source !== 'object') return;
         Object.keys(source).forEach(function (key) {
+            if (isInternalKey(key)) return;
             var text = scalar(source[key]);
             if (text !== null) target[key] = text;
         });
@@ -79,7 +110,7 @@
         if (!feature || typeof feature.getKeys !== 'function') return tags;
         try {
             feature.getKeys().forEach(function (key) {
-                if (INTERNAL_FEATURE_KEYS[key]) return;
+                if (INTERNAL_FEATURE_KEYS[key] || isInternalKey(key)) return;
                 var text = scalar(feature.get(key));
                 if (text !== null) tags[key] = text;
             });
@@ -105,7 +136,7 @@
         mergeScalars(tags, value.areaTags);
         mergeScalars(tags, value.buildingTags);
         Object.keys(value).forEach(function (key) {
-            if (INTERNAL_PROP_KEYS[key]) return;
+            if (INTERNAL_PROP_KEYS[key] || isInternalKey(key)) return;
             var text = scalar(value[key]);
             if (text !== null) tags[key] = text;
         });
@@ -124,6 +155,35 @@
             if (keys[j] === 'name' || keys[j] === 'ref') continue;
             if (tags[keys[j]] !== '') return keys[j] + ' = ' + tags[keys[j]];
         }
+        return '';
+    }
+
+    function describeEntry(entry) {
+        if (!entry) return '';
+        var url = entry.modelUrl ? String(entry.modelUrl) : '';
+        var file = '';
+        if (url) {
+            var clean = url.split('?')[0].split('#')[0];
+            var parts = clean.split('/');
+            file = parts[parts.length - 1] || '';
+        }
+        var key = entry.key ? String(entry.key) : '';
+        var index = '';
+        var match = key.match(/_(\d+)$/);
+        if (match) index = ' #' + (Number(match[1]) + 1);
+        var kind = entry.kind || '';
+        if (kind === 'repetition') {
+            var type = entry.orderGroup === 'areaRepetitions'
+                ? 'Area repetition' : 'Line repetition';
+            return type + index + (file ? ': ' + file : '');
+        }
+        if (kind === 'texture') {
+            if (key.indexOf('reptex_') === 0) {
+                return 'Repetition texture' + index + (file ? ': ' + file : '');
+            }
+            return 'Area texture' + (file ? ': ' + file : '');
+        }
+        if (kind === 'model') return 'Model' + (file ? ': ' + file : '');
         return '';
     }
 
@@ -462,7 +522,9 @@
                 feature: feature,
                 tags: tags,
                 model: isModel,
-                precise: !!(entityFeature || primitiveFeature)
+                precise: !!(entityFeature || primitiveFeature),
+                entryInfo: (entity && entity._olEntryInfo) ||
+                    (primitive && primitive._olEntryInfo) || null
             });
         }
         return result;
@@ -540,7 +602,7 @@
             fallbackIndoor || direct[0] || fallback || null;
         if (chosen) {
             showResult(chosen.feature || null, chosen.tags,
-                chosen.layer || resolveLayer(chosen.feature));
+                chosen.layer || resolveLayer(chosen.feature), chosen.entryInfo || null);
             return;
         }
 
@@ -585,10 +647,11 @@
                 <button id="object-info-close" type="button" aria-label="Close object info" title="Close" style="margin-left:auto;width:22px;height:20px;padding:0;border:1px solid #b8c0c8;border-radius:4px;background:#fff;color:#333;font-size:15px;line-height:1;cursor:pointer;">&times;</button>
             </div>
             <div id="object-info-body" style="flex:1 1 auto;min-height:0;padding:8px;overflow:auto;">
-                <div id="object-info-title" style="font-weight:bold;font-size:13px;margin-bottom:2px;word-break:break-word;"></div>
-                <div id="object-info-subtitle" style="font-size:10px;color:#667;margin-bottom:6px;word-break:break-word;"></div>
-                <div id="object-info-hint" style="font-size:11px;color:#556;"></div>
+                <div id="object-info-title" style="font-weight:bold;font-size:13px;margin:0 0 2px;word-break:break-word;"></div>
+                <div id="object-info-subtitle" style="font-size:10px;color:#667;margin-bottom:5px;word-break:break-word;"></div>
                 <div id="object-info-tags"></div>
+                <div id="object-info-hint" style="font-size:11px;color:#556;"></div>
+                <div id="object-info-repetition" style="margin-top:6px;padding-top:5px;border-top:1px solid #e1e6ec;font-size:10px;color:#556;word-break:break-word;"></div>
             </div>
         `;
         document.body.appendChild(popup);
@@ -597,6 +660,7 @@
         subtitleEl = document.getElementById('object-info-subtitle');
         tagsEl = document.getElementById('object-info-tags');
         hintEl = document.getElementById('object-info-hint');
+        repetitionEl = document.getElementById('object-info-repetition');
 
         document.getElementById('object-info-close').addEventListener('click', function (ev) {
             ev.stopPropagation();
@@ -616,12 +680,16 @@
         subtitleEl.textContent = '';
         tagsEl.innerHTML = '';
         tagsEl.style.display = 'none';
+        if (repetitionEl) {
+            repetitionEl.textContent = '';
+            repetitionEl.style.display = 'none';
+        }
         hintEl.textContent = text || 'Click a 3D object to inspect it.';
         hintEl.style.display = 'block';
         popup.style.display = 'flex';
     }
 
-    function showResult(feature, tags, layer) {
+    function showResult(feature, tags, layer, entryInfo) {
         ensurePopup();
 
         // Keep the 3DMR rotation handle in sync with the object inspector. The
@@ -643,12 +711,14 @@
         var name = tags.name || tags.ref || '';
         var primary = primaryTag(tags);
 
-        titleEl.textContent = name || primary || 'OSM object';
+        // 1. Main tag as the kind of object.
+        titleEl.textContent = primary || name || 'OSM object';
 
+        // Other information about the object, shown below the main tag.
         var subtitle = [];
-        if (name && primary) subtitle.push(primary);
+        if (name && name !== titleEl.textContent) subtitle.push('Name: ' + name);
         var label = layerLabel(layer);
-        if (label) subtitle.push(label);
+        if (label) subtitle.push('Layer: ' + label);
         var geometryType = '';
         try {
             if (feature && typeof feature.getGeometry === 'function') {
@@ -663,8 +733,23 @@
         }
         subtitleEl.textContent = subtitle.join(' · ');
 
+        // Repetition and model information goes in its own block at the bottom.
+        var repetitionLines = [];
+        var entryText = describeEntry(entryInfo);
+        if (entryText) repetitionLines.push(entryText);
+        keys.forEach(function (key) {
+            if (isRepetitionKey(key)) {
+                repetitionLines.push(key + ' = ' + tags[key]);
+            }
+        });
+        if (repetitionEl) {
+            repetitionEl.textContent = repetitionLines.join(' · ');
+            repetitionEl.style.display = repetitionLines.length ? 'block' : 'none';
+        }
+
         tagsEl.innerHTML = '';
-        if (!keys.length) {
+        var osmKeys = keys.filter(function (key) { return !isRepetitionKey(key); });
+        if (!osmKeys.length) {
             tagsEl.style.display = 'none';
             hintEl.textContent = 'No OSM tags on this object.';
             hintEl.style.display = 'block';
@@ -674,7 +759,7 @@
 
         var table = document.createElement('table');
         table.style.cssText = 'width:100%;border-collapse:collapse;';
-        keys.forEach(function (key) {
+        osmKeys.forEach(function (key) {
             var row = document.createElement('tr');
             var th = document.createElement('th');
             th.textContent = key;

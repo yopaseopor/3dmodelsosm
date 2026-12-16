@@ -30,6 +30,14 @@
  *
  * `facing` and `against` are both optional; a missing `facing` means 'along',
  * a missing `against` means 'street' (the default hierarchy below).
+ *
+ * INDOORS: a model that stands on a storey (it has an `indoor` tag, or a
+ * `level` tag) has no street to turn to. Inside a building the geometry that
+ * shapes the space is the walls and the outlines of the rooms. So an indoor
+ * model is oriented `along` the nearest wall or room outline of its own level,
+ * whatever its rule asks for; the street is only used when the file holds no
+ * walls near it (see bearingFor). A wall or a room that has a model of its own
+ * keeps the heading of its own outline instead.
  */
 (function () {
     'use strict';
@@ -62,6 +70,8 @@
         ],
         /** Cycle lanes. */
         cycleway: { highway: 'cycleway' },
+        /** Forecourt lanes, driveways: the service ways of a place. */
+        service: { highway: 'service' },
         /** Park paths, tracks, steps — not streets. */
         path: { highway: ['path', 'track', 'steps', 'bridleway'] },
         /**
@@ -74,7 +84,13 @@
          * A footprint is not a street — only rules that ask for it see it
          * (see isBuildingTags); everything else keeps ignoring buildings.
          */
-        building: null    // handled by isBuildingTags
+        building: null,   // handled by isBuildingTags
+        /**
+         * Indoor geometry: the walls, room outlines and corridors of a storey.
+         * Only indoor models use it, and street rules never see these ways
+         * (see isIndoorWayTags).
+         */
+        indoor: null      // handled by isIndoorWayTags
     };
 
     // Higher wins when several classes are within range. Only used to rank
@@ -113,6 +129,14 @@
         // --- shelters: open onto the road they serve ----------------------
         { tags: ['highway=bus_stop'],
           facing: 'toward', against: 'carriageway' },
+
+        // --- fuel pumps: stand in the line of the lane that serves them ----
+        // A pump is drawn as a small closed way (an area), and an area's own
+        // outline cannot say which way it serves. It takes the heading of the
+        // forecourt lane beside it instead (carriageway includes
+        // highway=service), so every pump of one station shares that heading.
+        { tags: ['man_made=fuel_pump'],
+          facing: 'along', against: 'service' },
 
         // --- traffic signals ---------------------------------------------
         // A signal HEAD is mounted at the kerb and aimed ACROSS the road at the
@@ -194,6 +218,33 @@
     /** How far a door may be from the wall it is set in, in metres. */
     const BUILDING_WALL_RADIUS = 5;
 
+    /**
+     * How far an indoor model may look for a wall, in metres. Bigger than a
+     * street radius: a station hall or a large shop puts its walls far from
+     * the middle, and the nearest wall of the SAME hall is still the right
+     * geometry. 50 m stays inside one hall in practice.
+     */
+    const INDOOR_RADIUS = 50;
+
+    /**
+     * How close an indoor wall must be to overrule the model's own rule, in
+     * metres. Past this the rule's target is asked first: a model that only
+     * carries a `level` tag may stand outdoors, and a wall of the building next
+     * door is then not its geometry.
+     */
+    const INDOOR_NEAR_RADIUS = 15;
+
+    /**
+     * How close an indoor wall must be for a model with NO indoor tag to count
+     * as standing indoors, in metres. Many indoor POIs carry no `level` and no
+     * `indoor` tag (a bin inside a shop), so their tags alone cannot say it.
+     * A wall 8 m away, closer than any street, is inside the room.
+     */
+    const INDOOR_INSIDE_RADIUS = 8;
+
+    /** Values of `indoor` that describe a piece of the building itself. */
+    const INDOOR_STRUCTURE_VALUES = ['wall', 'room', 'corridor', 'area', 'column'];
+
     // ---------------------------------------------------------------------
     // Rule lookup
     // ---------------------------------------------------------------------
@@ -255,11 +306,70 @@
         return !!(tags && (tags.building || tags['building:part']));
     }
 
+    /**
+     * A way that is part of a building's interior: a wall, a room outline, a
+     * corridor. These are not streets. Before this check they were, because
+     * the 'street' class accepts any way, so a shop inside a station turned
+     * along the nearest indoor wall AS IF it were a road.
+     */
+    function isIndoorWayTags(tags) {
+        if (!tags) return false;
+        const indoor = tags.indoor;
+        if (typeof indoor === 'string' && INDOOR_STRUCTURE_VALUES.indexOf(indoor) !== -1) return true;
+        // room=shop / room=toilets: a room tagged by its use, without `indoor`.
+        if (tags.room !== undefined && tags.room !== '' && tags.room !== 'no') return true;
+        // A garden wall is not indoor geometry; a wall that names a storey is.
+        if (tags.barrier === 'wall' && tags.level !== undefined) return true;
+        return false;
+    }
+
+    /**
+     * Is this MODEL on a storey? `indoor` says so directly; a `level` tag does
+     * too, and it is the only tag many indoor POIs carry (a vending machine in
+     * a station is often just `level=0`).
+     */
+    function isIndoorTags(tags) {
+        if (!tags) return false;
+        const indoor = tags.indoor;
+        if (typeof indoor === 'string' && indoor !== '' && indoor !== 'no') return true;
+        if (tags.level !== undefined && tags.level !== null && tags.level !== '') return true;
+        return false;
+    }
+
+    /**
+     * Levels as numbers. OSM writes a range as `-2;-1` and, in German data, a
+     * decimal as `0,5`. Splitting on ';' first keeps `0,5` together.
+     */
+    function parseLevels(value) {
+        if (value === undefined || value === null) return [];
+        const out = [];
+        String(value).split(';').forEach(function (part) {
+            const token = part.trim().replace(/^\+/, '').replace(',', '.');
+            if (!token) return;
+            const n = Number(token);
+            if (isFinite(n)) out.push(n);
+        });
+        return out;
+    }
+
+    /** Do two level tags name at least one common storey? Unknown allows. */
+    function levelsOverlap(a, b) {
+        const levelsA = parseLevels(a), levelsB = parseLevels(b);
+        if (!levelsA.length || !levelsB.length) return true;
+        return levelsA.some(function (x) {
+            return levelsB.some(function (y) { return Math.abs(x - y) < 0.05; });
+        });
+    }
+
     function wayMatchesClass(tags, className) {
         // A door asks for the wall by name; a footprint must never answer a
         // rule about streets, or every bench under a facade would turn along
         // the building instead of along its street.
         if (className === 'building') return isBuildingTags(tags);
+        if (className === 'indoor') return isIndoorWayTags(tags);
+        // Indoor walls, rooms and corridors are not streets: only an indoor
+        // model may use them, and it asks for them by name.
+        if (isIndoorWayTags(tags)) return false;
         if (isBuildingTags(tags)) return false;
         const spec = WAY_CLASSES[className];
         if (spec === null || spec === undefined) return true;   // 'street': any way
@@ -276,6 +386,11 @@
         // A wall outranks every street: `against: 'building'` already excludes
         // streets, and this keeps a footprint above anything else that might
         // ever be let into that class (a building:part sharing the footprint).
+        // Indoor walls and room outlines are the only geometry indoors, so they
+        // outrank anything else that could reach an indoor model. This comes
+        // before the building rank: a room that is also a building:part is
+        // still a room, and must not outrank the wall right beside a model.
+        if (isIndoorWayTags(tags)) return 105;
         if (isBuildingTags(tags)) return 120;
         const highway = tags['highway'];
         if (highway === 'footway') {
@@ -399,7 +514,12 @@
             const lines = [];
             if (type === 'LineString') {
                 lines.push(geometry.getCoordinates());
-            } else if ((type === 'Polygon' || type === 'MultiPolygon') && isBuildingTags(tags)) {
+            } else if ((type === 'Polygon' || type === 'MultiPolygon') &&
+                       (isBuildingTags(tags) || isIndoorWayTags(tags))) {
+                // A room or a corridor is drawn as an area, and its outline is
+                // the form of the room an indoor model turns along. Without
+                // this only indoor WALLS took part, and most rooms are areas
+                // (61 of the 74 rooms in berlin.geojson are polygons).
                 const polygons = type === 'Polygon' ? [geometry.getCoordinates()] : geometry.getCoordinates();
                 for (const polygon of polygons) {
                     if (polygon && polygon[0] && polygon[0].length >= 2) lines.push(polygon[0]);
@@ -473,8 +593,15 @@
         // whole step was O(n^2) — 900 ways took ~13 s before a single model was
         // oriented. Pad by one cell instead: any two ways within a few metres
         // still share a cell, and the comparison stays local.
+        // Indoor walls and room outlines are NOT merged. Merging gives one
+        // street one direction; every wall and every room is already its own
+        // line, and they crowd into a few cells inside one station, so the
+        // pairwise comparison was the most expensive part of the build: adding
+        // the 173 indoor ways of berlin.geojson cost +2.3 s (5.8 s -> 8.1 s)
+        // until they were left out of this step (+0.2 s again).
         const CELL = 0.001, cells = new Map(), oversized = [];
         for (let i = 0; i < index.length; i++) {
+            if (isIndoorWayTags(index[i].tags)) continue;
             const xs = index[i].coords.map(c => c[0]), ys = index[i].coords.map(c => c[1]);
             const x0 = Math.floor(Math.min.apply(null, xs) / CELL) - 1;
             const x1 = Math.floor(Math.max.apply(null, xs) / CELL) + 1;
@@ -618,6 +745,55 @@
         if (!pointLonLat || !allFeatures || !allFeatures.length) return null;
         const facing = opts.facing || 'along';
         if (facing === 'none') return null;
+        // An indoor model turns `along` the nearest wall or room outline of its
+        // own level. That comes first, before its rule: a rule written for the
+        // street (a bench beside a pavement, a vending machine beside a road)
+        // names geometry that does not exist inside a building, and a wall only
+        // gives a LINE, so `toward` has no side to face there. If the file has
+        // no indoor ways near the model, the rule's own target is tried below.
+        const indoorModel = isIndoorTags(opts.tags);
+        if (!opts.skipIndoor && opts.against !== 'indoor' && !opts.indoorOnly) {
+            const indoors = bearingFor(pointLonLat, allFeatures, Object.assign({}, opts, {
+                facing: 'along',
+                against: 'indoor'
+            }));
+            if (!indoorModel) {
+                // No `indoor` and no `level` tag: the model is indoors only if a
+                // wall or room outline sits right at it, closer than the street
+                // it would otherwise turn along. A street model keeps its
+                // street, so this never changes an outdoor model.
+                if (indoors && indoors.distance <= INDOOR_INSIDE_RADIUS) {
+                    const street = bearingFor(pointLonLat, allFeatures,
+                        Object.assign({}, opts, { skipIndoor: true }));
+                    if (!street || indoors.distance < street.distance) return indoors;
+                }
+                // Not indoors: the normal rule path below answers.
+            } else {
+            // A wall or a room outline close by is the geometry this model
+            // stands beside. Use it, whatever the rule was written for.
+            if (indoors && indoors.distance <= INDOOR_NEAR_RADIUS) return indoors;
+
+            // Nothing close: let the rule's own target answer, as it always
+            // did. A model that only carries a `level` tag can stand outdoors
+            // (a shop on a storey, beside its street), and its street is right.
+            const own = bearingFor(pointLonLat, allFeatures,
+                Object.assign({}, opts, { skipIndoor: true }));
+            if (own && (!indoors || own.distance <= indoors.distance)) return own;
+
+            // The line an indoor model stands beside when no wall is near is
+            // the indoor walkway itself: a station footway, a stairway, a
+            // platform. Only ways that carry an `indoor` tag may answer here,
+            // so a street OUTSIDE the building never does.
+            const walk = bearingFor(pointLonLat, allFeatures, Object.assign({}, opts, {
+                facing: 'along',
+                against: 'street',
+                indoorOnly: true
+            }));
+            if (walk) return walk;
+            // A far wall is still better than no heading at all.
+            return indoors || null;
+            }
+        }
         // A door node sits ON its building outline (0-3 m in practice). Past
         // BUILDING_WALL_RADIUS the "nearest wall" belongs to a NEIGHBOUR, and
         // turning the panel along it stood the door ACROSS its own facade: an
@@ -625,10 +801,13 @@
         // from the file, took the wall of a block 12.5 m away instead of the
         // street it opens onto. Streets keep the wider 25 m radius.
         const radius = opts.radius ||
-            (opts.against === 'building' ? BUILDING_WALL_RADIUS : 25);
+            (opts.against === 'building' ? BUILDING_WALL_RADIUS
+                : opts.against === 'indoor' ? INDOOR_RADIUS : 25);
         // No usable wall: a door keeps the street heading instead of no
         // heading at all.
-        const fallbackToStreet = () => opts.against === 'building'
+        // Same for a place with no service way beside it: the street is the
+        // next best heading, not "no heading at all".
+        const fallbackToStreet = () => opts.against === 'building' || opts.against === 'service'
             ? bearingFor(pointLonLat, allFeatures, Object.assign({}, opts, { against: 'street' }))
             : null;
         const index = getIndex(allFeatures, 3);
@@ -643,6 +822,11 @@
         const byStreet = new Map();
         for (const way of candidatesPool) {
             if (!wayMatchesClass(way.tags, opts.against || 'street')) continue;
+            // A wall of another storey is a different room. Only filter when the
+            // model itself says which storey it is on.
+            if ((opts.against === 'indoor' || opts.indoorOnly) &&
+                !levelsOverlap(opts.tags && opts.tags.level, way.tags && way.tags.level)) continue;
+            if (opts.indoorOnly && !(way.tags && way.tags.indoor && way.tags.indoor !== 'no')) continue;
             let best = null;
             for (let i = 0; i < way.coords.length - 1; i++) {
                 const seg = pointToSegment(pointLonLat, way.coords[i], way.coords[i + 1]);
@@ -683,10 +867,23 @@
         return { bearing: chosen.bearing, distance: chosen.distance, way: chosen.way.feature };
     }
 
+    /**
+     * Heading of an area's own outline: the direction of its longest edge.
+     * A room is drawn as an area, and its longest edge is the line of the room
+     * itself. Used when an indoor room or wall carries a model of its own.
+     *
+     * @returns {number|null} radians, or null when the outline has no edge
+     */
+    function outlineBearing(coords) {
+        if (!Array.isArray(coords) || coords.length < 2) return null;
+        return wayDirection(coords);
+    }
+
     window.modelOrientation = {
         RULES, WAY_CLASSES, DEFAULT_RULE,
         resolveRule, wayMatchesClass, wayPriority, isBuildingTags,
+        isIndoorWayTags, isIndoorTags, levelsOverlap, parseLevels,
         hasDirectionTag,
-        bearingFor
+        bearingFor, outlineBearing
     };
 })();

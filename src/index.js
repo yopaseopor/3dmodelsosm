@@ -480,8 +480,38 @@ $(function () {
             if (isClosed) {
                 console.log(`🔗 DEBUG: Closed LineString detected, treating as area`);
             }
+
+            // An area takes its heading from the ways around it, not from its
+            // own outline (a fuel pump is a small closed way). See
+            // resolveAreaBearing in models.js.
+            if (geometryType === 'area' && wayCoordinates &&
+                window.models && window.models.getAreaCenterLonLat) {
+                orientationContext = {
+                    pointLonLat: window.models.getAreaCenterLonLat(wayCoordinates),
+                    allFeatures: vectorSource.getFeatures()
+                };
+            }
         } else if (geomType === 'Polygon' || geomType === 'MultiPolygon') {
             geometryType = 'area';
+            // A room is drawn as an area, and an indoor model on it needs its
+            // outline to turn by. The outer ring gives it: its centre is the
+            // point to look from, and its longest edge is the line of the room
+            // itself (see resolveAreaBearing). Kept in the context, not in
+            // wayCoordinates: other code reads those as "a polygon has no way".
+            const polygons = geomType === 'Polygon'
+                ? [geometry.getCoordinates()]
+                : geometry.getCoordinates();
+            const outer = polygons && polygons[0] && polygons[0][0];
+            if (outer && outer.length >= 3) {
+                const ring = outer.map(coord => ol.proj.transform(
+                    coord, window.map.getView().getProjection(), 'EPSG:4326'));
+                orientationContext = {
+                    pointLonLat: window.models && window.models.getAreaCenterLonLat
+                        ? window.models.getAreaCenterLonLat(ring) : null,
+                    allFeatures: vectorSource.getFeatures(),
+                    areaOutline: ring
+                };
+            }
         }
 
         if (geometryType === 'area') {
@@ -721,6 +751,17 @@ $(function () {
 									
 									if (isClosed) {
 										console.log(`🔗 DEBUG OSM XML: Closed LineString detected, treating as area`);
+									}
+
+									// An area takes its heading from the ways around it,
+									// not from its own outline. See resolveAreaBearing
+									// in models.js.
+									if (geometryType === 'area' && wayCoordinates &&
+										window.models && window.models.getAreaCenterLonLat) {
+										orientationContext = {
+											pointLonLat: window.models.getAreaCenterLonLat(wayCoordinates),
+											allFeatures: features
+										};
 									}
 									
 									// Debug fence features specifically

@@ -444,6 +444,17 @@ function assignModelToFeature(feature, allFeatures = null) {
             );
             // Use the middle node for bearing calculation, or first if only one segment
             nodeIndex = Math.floor(wayCoordinates.length / 2);
+
+            // An area takes its heading from the ways around it, not from its
+            // own outline (a fuel pump is a small closed way). See
+            // resolveAreaBearing in models.js.
+            if (geometryType === 'area' && allFeatures &&
+                window.models && window.models.getAreaCenterLonLat) {
+                orientationContext = {
+                    pointLonLat: window.models.getAreaCenterLonLat(wayCoordinates),
+                    allFeatures: allFeatures
+                };
+            }
             
             if (debugConfig.enabled && debugConfig.logGeometryDetection) console.log(`📐 Way coordinates extracted: ${wayCoordinates.length} nodes, calculating bearing at node ${nodeIndex}`);
             if (debugConfig.enabled && debugConfig.logGeometryDetection) console.log(`📐 Way coordinate sample:`, wayCoordinates.slice(0, 3).map((coord, i) => 

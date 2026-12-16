@@ -154,11 +154,16 @@ function getFacadeColor(tags) {
  * @param {object} tags
  * @returns {number} meters above ground for the base
  */
-function getBaseOffsetMeters(tags) {
+function getBaseOffsetMeters(tags, metersPerLevel) {
     const minHeight = parseLengthMeters(tags['min_height']);
     if (isFinite(minHeight) && minHeight !== 0) return minHeight;
     const minLevel = parseNumber(tags['building:min_level']);
-    if (isFinite(minLevel) && minLevel !== 0) return minLevel * 3.0;
+    if (isFinite(minLevel) && minLevel !== 0) {
+        // With height=* and building:levels=* the level height is the facade
+        // height divided by the levels; otherwise the 3 m rule applies.
+        const perLevel = (isFinite(metersPerLevel) && metersPerLevel > 0) ? metersPerLevel : 3.0;
+        return minLevel * perLevel;
+    }
     return 0;
 }
 
@@ -214,47 +219,145 @@ const DEFAULT_ROOF_PITCH_DEG = 35; // default pitch when a non-flat roof has no 
 /**
  * Canonicalize roof:shape=* values into the shapes this renderer supports.
  * Unknown values fall back to flat.
+ * Values follow the OSM wiki key page (Key:roof:shape), which lists the
+ * documented shapes plus the common misspellings and the values that only
+ * mean "use the flat fallback". Values are matched without regard to case,
+ * and '-' and '_' are treated the same, so `half-hipped`, `half_hipped` and
+ * `Half_Hipped` all work.
+ *
  * @param {*} value
- * @returns {string} flat|skillion|gabled|halfhipped|hipped|pyramidal|gambrel|mansard|dome|onion|round|saltbox
+ * @returns {string} flat|skillion|gabled|gabled_moved|halfhipped|hipped|pyramidal|
+ *   gambrel|mansard|dome|onion|round|saltbox|butterfly|crosspitched
  */
 function canonicalRoofShape(value) {
-    const shape = (value || '').toString().trim().toLowerCase();
+    // '-', '_' and spaces all mean the same separator: the wiki has
+    // `half-hipped`, `side_hipped` and the mistaken `4 faces (hipped)`.
+    // ';' separates alternatives (gabled;hipped): the first part wins.
+    // '~' is how taginfo shows a space in these values.
+    const first = (value || '').toString().split(';')[0];
+    const shape = first.trim().toLowerCase().replace(/[\s~-]+/g, '_');
     switch (shape) {
         case '':
         case 'flat':
+        case 'none':
+        case 'yes':
+        case 'no':
+        case 'unknown':
+        case 'uncertain':
+        case 'not_applicable':
+        case 'many':        // wiki: several shapes at once -> flat is the only answer
+        case 'more_than_4_faces':
+        case 'more_than_four_faces':
+        case 'more_than_4_faces_(hipped)':
+        case 'complex_regular':
+        case 'flat_with_four_terraces':
+        case 'mixed':
+        case 'mix':
+        case 'multi':
             return 'flat';
         case 'skillion':
         case 'mono_pitched':
-        case 'shed':
+        case 'monopitch':
+        case 'lean_to':
+        case 'sloped':
+        case 'shed':        // wiki: mono-pitched, often a sawtooth row
+        case 'sawtooth':
+        case 'saw_tooth':
+        case 'gabled_row':
+        case 'offset_pent_roof':
+        case 'offset_pent':
+        case 'pent':
+        case 'visor':
+        case 'double_skillion':
+        case 'triple_skillion':
+        case 'round_skillion':
+        case 'mono_pitched':
+        case 'single_pitch':
             return 'skillion';
         case 'gabled':
         case 'gable':
+        case 'pitched':     // wiki: duplicate of gabled
+        case '2_faces_(pitched)':
+        case '2_face_(pitched)':
+        case 'bellcast_gable':   // lower slope curves outwards: reads as a gable
+        case 'gabbled':          // common misspelling
+        case 'ridged':
+        case 'double_pitch':
+        case 'double_gabled':
+        case 'gabled_irregular':
+        case 'apse_gabled':      // gabled end of an apse: a gable face
+        case 'round_gabled':     // gabled with rounded slopes: the gable plan
             return 'gabled';
-        case 'half-hipped':
+        case 'gabled_height_moved':
+        case 'gabled_height_moved_flat':
+        case 'gabled_moved':
+            return 'gabled_moved';  // gable with the ridge off the middle
         case 'half_hipped':
         case 'halfhipped':
+        case 'hipped_and_gabled':   // hip-and-gable / half-hip
+        case 'hipped_and_gable':
+        case 'side_half_hipped':    // half-hipped at the gable ends
+        case 'dutch_gabled':        // hip end with a small gable on top
             return 'halfhipped';
         case 'hipped':
         case 'hip':
+        case 'hiped':
+        case 'side_hipped':         // hipped at the gable ends
+        case 'equal_hipped':        // all faces start at the same height: a hip
+        case 'cross_hipped':
+        case '4_faces_(hipped)':
+        case '4_face_(hipped)':
             return 'hipped';
         case 'pyramidal':
         case 'pyramid':
+        case 'side_pyramidal':
         case 'conical':
+        case 'cone':
             return 'pyramidal';
         case 'gambrel':
+        case 'gambled':             // common misspelling
+        case 'double_saltbox':      // two breaks: the gambrel profile
+        case 'quadruple_saltbox':
+        case 'side_quadruple_saltbox':
             return 'gambrel';    // approximated as gabled
         case 'mansard':
+        case 'side_mansard':
+        case 'mansard_onesided':
+        case 'flat_mansard':
             return 'mansard';    // approximated as hipped
         case 'dome':
+        case 'domed':
+        case 'concave':     // a curved roof: the dome primitive is the closest
+        case 'dish':
+        case 'bow':
+        case 'half_dome':   // vertical half of a dome: the dome primitive
             return 'dome';
         case 'onion':
             return 'onion';
         case 'round':
         case 'circular':
+        case 'barrel':      // a round roof over a rectangular plan
+        case 'rounded':
+        case 'curved':
+        case 'round_hipped':
+        case 'round_row':
+        case 'round_pyramidal':
             return 'round';
         case 'saltbox':
-            return 'saltbox';    // approximated as gabled with offset ridge
+        case 'corner_saltbox':
+        case 'triple_saltbox':
+        case 'catslide':
+            return 'saltbox';    // gabled with the ridge pushed to one side
+        case 'butterfly':
+            return 'butterfly';  // valley in the middle, eaves at the top
+        case 'crosspitched':
+        case 'cross_pitched':
+        case 'cross_gabled':
+            return 'crosspitched';
         default:
+            // Bare numbers ("1", "1.0", "2") and short codes ("h", "g",
+            // "fl") carry no shape: flat, no warning spam.
+            if (/^[0-9]+(\.[0-9]+)?$/.test(shape) || shape.length <= 2) return 'flat';
             console.log(`🏗️ Unknown roof:shape="${value}", rendering flat roof`);
             return 'flat';
     }
@@ -292,9 +395,15 @@ function analyzeFootprint(outerLonLat) {
     cx /= pts.length;
     cy /= pts.length;
     const latRad = cy * Math.PI / 180;
+    const cosLat = Math.cos(latRad);
     const toLocal = (lon, lat) => [
-        (lon - cx) * 111320 * Math.cos(latRad),
+        (lon - cx) * 111320 * cosLat,
         (lat - cy) * 110540
+    ];
+    // Inverse of toLocal: local east/north metres -> [lon, lat]
+    const toLonLat = (east, north) => [
+        cx + east / (111320 * cosLat),
+        cy + north / 110540
     ];
     const local = pts.map(p => toLocal(p[0], p[1]));
 
@@ -314,6 +423,7 @@ function analyzeFootprint(outerLonLat) {
         centroid: [cx, cy],
         axis: bestEdge,          // along-ridge unit vector (east/north meters)
         toLocal: toLocal,
+        toLonLat: toLonLat,
         local: local
     };
 }
@@ -322,10 +432,12 @@ function analyzeFootprint(outerLonLat) {
  * Compute the roof size following S3DB precedence:
  *   roof:height=* > roof:angle=* (with footprint span) > roof:levels=* x3m >
  *   default pitch of 35 degrees over the eave-to-ridge half span.
- * The result is clamped so the facade always keeps at least 30% of height.
+ * The result is NOT clamped to a share of the building here: the caller
+ * knows min_height (the base of the volume) and checks that the roof fits
+ * above it (see createExtrudedBuilding).
  * @param {object} tags
  * @param {string} shape - canonical roof shape
- * @param {number} totalHeight - building height in meters
+ * @param {number} totalHeight - building height in meters (unused, kept for API)
  * @param {object} fp - footprint analysis
  * @returns {number} roof height in meters (0 for flat)
  */
@@ -368,8 +480,6 @@ function resolveRoofHeight(tags, shape, totalHeight, fp) {
         roofHeight = Math.max(1.5, Math.min(8, roofHeight));
     }
 
-    // Conflict guard: the roof can never eat more than 70% of the building
-    roofHeight = Math.min(roofHeight, totalHeight * 0.7);
     return Math.max(0, roofHeight);
 }
 
@@ -444,6 +554,10 @@ function computeRoofVertexHeights(shape, fp, eaveAbs, roofHeight, tags) {
         mode = 'segment';
     } else if (shape === 'skillion') {
         mode = 'skillion';
+    } else if (shape === 'butterfly') {
+        mode = 'butterfly';
+    } else if (shape === 'crosspitched') {
+        mode = 'cross';
     }
 
     const ridgeMidT = (tMin + tMax) / 2;
@@ -454,6 +568,8 @@ function computeRoofVertexHeights(shape, fp, eaveAbs, roofHeight, tags) {
 
     // Slope so the roof plane(s) reach the eave at the farthest outline point
     let slope;
+    let slopeB = 0;                       // crosspitched: the second ridge
+    const ridgeT = (tMin + tMax) / 2;
     let ridgeU = (uMin + uMax) / 2;
     if (mode === 'segment') {
         if (shape === 'pyramidal') {
@@ -468,10 +584,22 @@ function computeRoofVertexHeights(shape, fp, eaveAbs, roofHeight, tags) {
             slope = roofHeight / halfSpanPerp;
         }
     } else if (mode === 'line') {
-        // Saltbox: ridge pushed towards one eave (asymmetric slopes)
+        // Saltbox, and a gable whose ridge was moved off the middle: the ridge
+        // sits towards one eave, so the two slopes are not equal.
         if (shape === 'saltbox') ridgeU = ridgeU + 0.2 * (uMax - uMin);
+        if (shape === 'gabled_moved') ridgeU = ridgeU + 0.25 * (uMax - uMin);
         const maxDist = Math.max(Math.abs(uMin - ridgeU), Math.abs(uMax - ridgeU), 0.01);
         slope = roofHeight / maxDist;
+    } else if (mode === 'butterfly') {
+        // The middle is the valley and the eaves are the top, so the rise grows
+        // outwards and reaches the full roof height at the outer edge.
+        const maxDist = Math.max(Math.abs(uMin - ridgeU), Math.abs(uMax - ridgeU), 0.01);
+        slope = roofHeight / maxDist;
+    } else if (mode === 'cross') {
+        // Two gables crossing at the centre: the higher of the two wins, so the
+        // ridge runs both ways over the middle of the building.
+        slope = roofHeight / Math.max(halfSpanPerp, 0.01);
+        slopeB = roofHeight / Math.max(spanAlong / 2, 0.01);
     }
 
     const vertexHeights = proj.map(p => {
@@ -482,6 +610,12 @@ function computeRoofVertexHeights(shape, fp, eaveAbs, roofHeight, tags) {
         } else if (mode === 'segment') {
             const d = distToSegment(p.t, p.u, ridgeA[0], ridgeA[1], ridgeB[0], ridgeB[1]);
             rise = Math.max(0, roofHeight - slope * d);
+        } else if (mode === 'butterfly') {
+            rise = Math.min(roofHeight, slope * Math.abs(p.u - ridgeU));
+        } else if (mode === 'cross') {
+            const riseA = Math.max(0, roofHeight - slope * Math.abs(p.u - ridgeU));
+            const riseB = Math.max(0, roofHeight - slopeB * Math.abs(p.t - ridgeT));
+            rise = Math.max(riseA, riseB);
         } else { // skillion: linear slope along the axis
             rise = roofHeight * (p.t - tMin) / spanAlong;
         }
@@ -496,10 +630,189 @@ function computeRoofVertexHeights(shape, fp, eaveAbs, roofHeight, tags) {
         centroidRise = Math.max(0, roofHeight - slope * d);
     } else if (mode === 'skillion') {
         centroidRise = roofHeight * 0.5;
-    } else if (mode === 'line' && shape === 'saltbox') {
+    } else if (mode === 'butterfly') {
+        centroidRise = 0;             // the middle of a butterfly roof is the valley
+    } else if (mode === 'line' && (shape === 'saltbox' || shape === 'gabled_moved')) {
         centroidRise = Math.max(0, roofHeight - slope * Math.abs((uMin + uMax) / 2 - ridgeU));
     }
     return { vertexHeights: vertexHeights, centroidHeight: eaveAbs + centroidRise };
+}
+
+/* ---- Roof loft mesh -------------------------------------------------- */
+
+// Break lines of shapes that bend between the eave and the ridge:
+// [fraction of the way from the eave to the ridge, fraction of roof height].
+// gambrel: steep lower slope + shallower upper slope (4 roof planes).
+// mansard: steep sides + shallow top (hipped plan).
+const ROOF_LOFT_PROFILES = {
+    gambrel: [[0, 0], [0.3, 0.55], [1, 1]],
+    mansard: [[0, 0], [0.4, 0.8], [1, 1]]
+};
+
+/**
+ * Closest point on the segment a-b to the point (t,u), clamped to the ends.
+ * @param {number} t
+ * @param {number} u
+ * @param {number[]} a
+ * @param {number[]} b
+ * @returns {number[]} [t,u]
+ */
+function closestPointOnSegment(t, u, a, b) {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const len2 = dx * dx + dy * dy;
+    if (len2 < 1e-12) return [a[0], a[1]];
+    let s = ((t - a[0]) * dx + (u - a[1]) * dy) / len2;
+    s = Math.max(0, Math.min(1, s));
+    return [a[0] + dx * s, a[1] + dy * s];
+}
+
+/**
+ * Build a lofted roof mesh. Every outline edge rises to the roof ridge as
+ * flat faces, so each shape gets its own form: a gable has two planes and
+ * two gable ends, a hip has hip ends, a pyramid has an apex, a gambrel has
+ * two slope breaks. This replaces the old single fan, which could not show
+ * a ridge line.
+ *
+ * Returns null for the shapes that use other code: crosspitched keeps the
+ * fan, and dome/round/onion use the ellipsoid entity.
+ *
+ * @param {string} shape - canonical roof shape
+ * @param {object} fp - analyzeFootprint() result
+ * @param {number} eaveAbs - absolute eave height (wall top)
+ * @param {number} roofHeight
+ * @param {object} tags - for roof:orientation / roof:direction
+ * @returns {{roof: {positions: number[], indices: number[]},
+ *            wall: {positions: number[], indices: number[]}}|null}
+ *   positions are [lon, lat, absHeight] triples (3 per triangle); wall holds
+ *   the vertical faces (gable ends, the closed side of a skillion)
+ */
+function computeRoofLoftMesh(shape, fp, eaveAbs, roofHeight, tags) {
+    if (shape === 'crosspitched' || shape === 'dome' || shape === 'round' || shape === 'onion') return null;
+    if (!fp || !fp.local || fp.local.length < 4 || !(roofHeight > 0)) return null;
+
+    // Ridge direction: longest edge by default; roof:orientation=across turns
+    // it; roof:direction (compass degrees) fixes the rise direction of a skillion.
+    let axis = fp.axis.slice();
+    if (shape === 'skillion') {
+        const dirDeg = parseNumber(tags['roof:direction']);
+        if (isFinite(dirDeg)) {
+            const rad = dirDeg * Math.PI / 180;
+            const dx = Math.sin(rad), dy = Math.cos(rad);
+            const len = Math.sqrt(dx * dx + dy * dy) || 1;
+            axis = [-dx / len, -dy / len];
+        }
+    } else if ((tags['roof:orientation'] || '').toString().trim().toLowerCase() === 'across') {
+        axis = [-fp.axis[1], fp.axis[0]];
+    }
+
+    const ringCount = fp.local.length - 1;   // last vertex repeats the first
+    const proj = [];
+    for (let i = 0; i < ringCount; i++) {
+        const p = fp.local[i];
+        proj.push({ t: p[0] * axis[0] + p[1] * axis[1], u: -p[0] * axis[1] + p[1] * axis[0] });
+    }
+    const ts = proj.map(p => p.t), us = proj.map(p => p.u);
+    const tMin = Math.min(...ts), tMax = Math.max(...ts);
+    const uMin = Math.min(...us), uMax = Math.max(...us);
+    const tMid = (tMin + tMax) / 2, uMid = (uMin + uMax) / 2;
+    const spanAlong = Math.max(tMax - tMin, 0.01);
+    const halfSpanPerp = Math.max((uMax - uMin) / 2, 0.01);
+    // Horizontal run of a hip end (about 45 degrees: equal to the half span)
+    const hipInset = Math.min(halfSpanPerp, spanAlong * 0.4);
+
+    // Ridge segment [a, b] in (t,u). A point ridge (pyramidal) has a == b.
+    let a, b;
+    switch (shape) {
+        case 'gabled_moved':   // ridge off the middle of the building
+            a = [tMin, uMid + 0.22 * (uMax - uMin)]; b = [tMax, uMid + 0.22 * (uMax - uMin)];
+            break;
+        case 'saltbox':        // one plane continues much farther down than the other
+            a = [tMin, uMid + 0.25 * (uMax - uMin)]; b = [tMax, uMid + 0.25 * (uMax - uMin)];
+            break;
+        case 'halfhipped':     // gable end at tMin, hip end at tMax
+            a = [tMin, uMid]; b = [tMax - hipInset, uMid];
+            break;
+        case 'hipped':
+        case 'mansard':
+            a = [tMin + hipInset, uMid]; b = [tMax - hipInset, uMid];
+            break;
+        case 'pyramidal':      // apex at the centre
+            a = [tMid, uMid]; b = [tMid, uMid];
+            break;
+        case 'skillion':       // high edge is the full t = tMax side
+            a = [tMax, uMin]; b = [tMax, uMax];
+            break;
+        case 'butterfly':      // valley line in the middle
+            a = [tMin, uMid]; b = [tMax, uMid];
+            break;
+        case 'gambrel':
+        case 'gabled':
+        default:               // gable ridge line, full length
+            a = [tMin, uMid]; b = [tMax, uMid];
+            break;
+    }
+
+    const profile = ROOF_LOFT_PROFILES[shape] || [[0, 0], [1, 1]];
+    const inverted = shape === 'butterfly';   // outline is the top, ridge the bottom
+
+    // One profile point per ring vertex: from the eave (alpha = 0) up to the
+    // vertex's own point on the ridge.
+    const chains = proj.map(p => {
+        const ridge = closestPointOnSegment(p.t, p.u, a, b);
+        const chain = [];
+        for (let k = 0; k < profile.length; k++) {
+            const alpha = profile[k][0], beta = profile[k][1];
+            const t = p.t + alpha * (ridge[0] - p.t);
+            const u = p.u + alpha * (ridge[1] - p.u);
+            const east = t * axis[0] - u * axis[1];
+            const north = t * axis[1] + u * axis[0];
+            const ll = fp.toLonLat(east, north);
+            const frac = inverted ? (1 - beta) : beta;
+            chain.push({ e: east, n: north, lon: ll[0], lat: ll[1], h: eaveAbs + frac * roofHeight });
+        }
+        return chain;
+    });
+
+    const roof = { positions: [], indices: [] };
+    const wall = { positions: [], indices: [] };
+    // Add one triangle to the roof or the wall mesh. A face that stands
+    // (almost) vertical - a gable end, the closed side of a skillion - goes
+    // to the wall mesh so it takes the facade colour.
+    const addTriangle = (A, B, C) => {
+        const ux = B.e - A.e, uy = B.n - A.n, uz = B.h - A.h;
+        const vx = C.e - A.e, vy = C.n - A.n, vz = C.h - A.h;
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const mag = Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (mag < 1e-4) return;                       // zero area: folded edge
+        const dst = Math.abs(nz) < 0.15 * mag ? wall : roof;
+        const base = dst.positions.length / 3;
+        dst.positions.push(A.lon, A.lat, A.h, B.lon, B.lat, B.h, C.lon, C.lat, C.h);
+        dst.indices.push(base, base + 1, base + 2);
+    };
+
+    for (let i = 0; i < ringCount; i++) {
+        const ci = chains[i], cj = chains[(i + 1) % ringCount];
+        for (let k = 0; k + 1 < profile.length; k++) {
+            const a0 = ci[k], b0 = cj[k], b1 = cj[k + 1], a1 = ci[k + 1];
+            addTriangle(a0, b0, b1);
+            addTriangle(a0, b1, a1);
+        }
+    }
+
+    // Butterfly: the outline edge sits above the eave, so close the gap
+    // between the wall top and the raised roof edge along the perimeter.
+    if (inverted) {
+        for (let i = 0; i < ringCount; i++) {
+            const A = chains[i][0], B = chains[(i + 1) % ringCount][0];
+            const A0 = { e: A.e, n: A.n, lon: A.lon, lat: A.lat, h: eaveAbs };
+            const B0 = { e: B.e, n: B.n, lon: B.lon, lat: B.lat, h: eaveAbs };
+            addTriangle(A0, B0, B);
+            addTriangle(A0, B, A);
+        }
+    }
+
+    if (roof.indices.length < 3) return null;
+    return { roof: roof, wall: wall };
 }
 
 /**
@@ -717,6 +1030,25 @@ function setBuildingOpacity(alpha) {
 }
 
 /**
+ * Add ONE roof vertex to a flat position buffer, in world (ECEF) space.
+ *
+ * The buffer used to hold (longitude, latitude, height) in degrees and metres,
+ * and createTriangleMeshGeometry() turned each triple into a Cartesian3 as-is.
+ * That placed the whole roof at about (13, 52, 50) METRES from the centre of
+ * the Earth — inside the globe — so no pitched roof was ever drawn and every
+ * building looked flat on top.
+ *
+ * @param {Array<number>} out - [x,y,z, x,y,z, ...] in ECEF metres
+ * @param {number} lon
+ * @param {number} lat
+ * @param {number} heightMeters - absolute height above the ellipsoid
+ */
+function pushRoofVertex(out, lon, lat, heightMeters) {
+    const p = Cesium.Cartesian3.fromDegrees(lon, lat, heightMeters);
+    out.push(p.x, p.y, p.z);
+}
+
+/**
  * Build the roof primitive (surface + vertical wall fill strips) for pitched
  * roofs. Wall fill strips close the gap between the flat wall top (facade
  * height) and the sloped roof surface — they render the gable ends of gabled
@@ -739,12 +1071,12 @@ function buildRoofPrimitive(params) {
     const cx = ring.reduce((s, p) => s + p[0], 0) / ring.length;
     const cy = ring.reduce((s, p) => s + p[1], 0) / ring.length;
     const centroidIdx = surfacePos.length / 3;
-    surfacePos.push(cx, cy, centroidHeight);
+    pushRoofVertex(surfacePos, cx, cy, centroidHeight);
     for (let i = 0; i < n; i++) {
         const a = surfacePos.length / 3;
-        surfacePos.push(ring[i][0], ring[i][1], vertexHeights[i]);
+        pushRoofVertex(surfacePos, ring[i][0], ring[i][1], vertexHeights[i]);
         const b = surfacePos.length / 3;
-        surfacePos.push(ring[i + 1][0], ring[i + 1][1], vertexHeights[i + 1]);
+        pushRoofVertex(surfacePos, ring[i + 1][0], ring[i + 1][1], vertexHeights[i + 1]);
         surfaceIdx.push(centroidIdx, a, b);
     }
 
@@ -753,12 +1085,10 @@ function buildRoofPrimitive(params) {
         const hA = vertexHeights[i], hB = vertexHeights[i + 1];
         if (hA - eaveAbs < 0.02 && hB - eaveAbs < 0.02) continue; // degenerate (eave edge)
         const base = wallPos.length / 3;
-        wallPos.push(
-            ring[i][0], ring[i][1], eaveAbs,
-            ring[i + 1][0], ring[i + 1][1], eaveAbs,
-            ring[i + 1][0], ring[i + 1][1], hB,
-            ring[i][0], ring[i][1], hA
-        );
+        pushRoofVertex(wallPos, ring[i][0], ring[i][1], eaveAbs);
+        pushRoofVertex(wallPos, ring[i + 1][0], ring[i + 1][1], eaveAbs);
+        pushRoofVertex(wallPos, ring[i + 1][0], ring[i + 1][1], hB);
+        pushRoofVertex(wallPos, ring[i][0], ring[i][1], hA);
         wallIdx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     }
 
@@ -766,6 +1096,15 @@ function buildRoofPrimitive(params) {
     const wallGeom = createTriangleMeshGeometry(wallPos, wallIdx);
     if (!roofGeom && !wallGeom) return null;
 
+    return createRoofPrimitive(roofGeom, wallGeom, roofColor, facadeColor);
+}
+
+/**
+ * Add a roof primitive to the Cesium scene from its roof and wall geometries.
+ * @returns {Cesium.Primitive|null}
+ */
+function createRoofPrimitive(roofGeom, wallGeom, roofColor, facadeColor) {
+    if (!roofGeom && !wallGeom) return null;
     const instances = [];
     if (roofGeom) {
         instances.push(new Cesium.GeometryInstance({
@@ -779,10 +1118,9 @@ function buildRoofPrimitive(params) {
             attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(facadeColor) }
         }));
     }
-
     const scene = getCesiumScene();
     if (!scene) return null;
-    const primitive = scene.primitives.add(new Cesium.Primitive({
+    return scene.primitives.add(new Cesium.Primitive({
         geometryInstances: instances,
         appearance: new Cesium.PerInstanceColorAppearance({
             flat: true,        // no lighting artifacts on hand-built triangles
@@ -793,7 +1131,27 @@ function buildRoofPrimitive(params) {
         }),
         asynchronous: false
     }));
-    return primitive;
+}
+
+/**
+ * Build the pitched-roof primitive from a loft mesh (computeRoofLoftMesh).
+ * @param {object} mesh - { roof, wall } with [lon, lat, absHeight] triples
+ * @param {Cesium.Color} roofColor
+ * @param {Cesium.Color} facadeColor
+ * @returns {Cesium.Primitive|null}
+ */
+function buildLoftRoofPrimitive(mesh, roofColor, facadeColor) {
+    if (!mesh) return null;
+    const toWorld = list => {
+        const out = [];
+        for (let i = 0; i < list.length; i += 3) pushRoofVertex(out, list[i], list[i + 1], list[i + 2]);
+        return out;
+    };
+    const roofGeom = createTriangleMeshGeometry(toWorld(mesh.roof.positions), mesh.roof.indices);
+    const wallGeom = mesh.wall.positions.length >= 9
+        ? createTriangleMeshGeometry(toWorld(mesh.wall.positions), mesh.wall.indices)
+        : null;
+    return createRoofPrimitive(roofGeom, wallGeom, roofColor, facadeColor);
 }
 
 /**
@@ -1076,26 +1434,36 @@ function getBuildingColor(tags) {
  * @param {object} tags - OSM tags object
  * @returns {number} Building height in meters, default 10m if not specified
  */
-function getBuildingHeight(tags) {
-    if (!tags) return 10;
-
-    // Check various height-related tags
+/**
+ * Explicit height=* tag (or the main building:height / estimated_height),
+ * parsed as a length so "12 m" and "40 ft" work too.
+ * @param {object} tags
+ * @returns {number} meters, or NaN when no height tag is present
+ */
+function getExplicitBuildingHeight(tags) {
+    if (!tags) return NaN;
     const heightTags = ['height', 'building:height', 'estimated_height'];
     for (const tag of heightTags) {
         if (tags[tag]) {
-            const height = parseFloat(tags[tag]);
-            if (!isNaN(height) && height > 0) {
-                return height;
-            }
+            const height = parseLengthMeters(tags[tag]);
+            if (isFinite(height) && height > 0) return height;
         }
     }
+    return NaN;
+}
+
+function getBuildingHeight(tags) {
+    if (!tags) return 10;
+
+    const explicit = getExplicitBuildingHeight(tags);
+    if (isFinite(explicit)) return explicit;
 
     // Check levels and estimate height (assuming ~3m per level)
     const levelsTags = ['building:levels', 'levels'];
     for (const tag of levelsTags) {
         if (tags[tag]) {
-            const levels = parseFloat(tags[tag]);
-            if (!isNaN(levels) && levels > 0) {
+            const levels = parseNumber(tags[tag]);
+            if (isFinite(levels) && levels > 0) {
                 return levels * 3.0; // Rough estimate: 3 meters per level
             }
         }
@@ -1130,8 +1498,14 @@ function createExtrudedBuilding(feature, tags) {
     }
 
     try {
-        // Get building height
-        let height = getBuildingHeight(tags);
+        // Get building height. height=* is the TOTAL height, roof included
+        // (Simple 3D Buildings). building:levels x 3 m and the 10 m default
+        // are only a wall estimate: the roof is added on top of them when
+        // height=* is missing, so a 2-level house with a roof is not squeezed
+        // into 6 m total.
+        const explicitHeight = getExplicitBuildingHeight(tags);
+        const hasExplicitHeight = isFinite(explicitHeight);
+        let height = hasExplicitHeight ? explicitHeight : getBuildingHeight(tags);
 
         // building=roof is a roof-only structure: nothing is drawn under it.
         // Its height comes from getBuildingHeight() unchanged, so the roof
@@ -1205,29 +1579,50 @@ function createExtrudedBuilding(feature, tags) {
         }
         if (isPart) registerBuildingPart(feature, outerLonLat);
 
+        // Roof size per S3DB: roof:height > roof:angle > roof:levels x 3 m >
+        // default pitch. The facade is everything under the roof.
+        const fp = analyzeFootprint(outerLonLat);
+        let roofShape = canonicalRoofShape(tags['roof:shape']);
+        let roofHeight = resolveRoofHeight(tags, roofShape, height, fp);
+        if (!hasExplicitHeight) {
+            // No height=* tag: the estimate is the wall height, so the roof
+            // goes on top (total = levels x 3 m + roof height).
+            height = height + roofHeight;
+        }
+        let facadeTop = height - roofHeight;
+
         // Vertical placement of this part: min_height=* / building:min_level=*
         // lift the base above ground (bridges, arches, overhangs) and layer=*
         // stacks overlapping volumes (layer=-1 sinks underground parts).
-        const baseOffset = getBaseOffsetMeters(tags);
+        // building:min_level uses the real floor height when height=* and
+        // building:levels=* are both tagged.
+        const levelCount = (isFinite(parseNumber(tags['building:levels'])) && parseNumber(tags['building:levels']) > 0)
+            ? parseNumber(tags['building:levels']) : parseNumber(tags['levels']);
+        const floorHeight = (hasExplicitHeight && isFinite(levelCount) && levelCount > 0)
+            ? facadeTop / levelCount : 3.0;
+        const baseOffset = getBaseOffsetMeters(tags, floorHeight);
         const layerOffset = getLayerOffsetMeters(tags);
+
+        // The volume starts at min_height and ends at height=* (total). The
+        // roof must fit above the base: keep at least 0.5 m of wall above
+        // min_height. Example: height=10, min_height=7, roof:height=4 ->
+        // available 3 m -> roof 2.5 m (walls 7..7.5 m, roof 7.5..10 m).
+        if (roofShape !== 'flat') {
+            const available = height - baseOffset;
+            if (roofHeight > available - 0.5) roofHeight = Math.max(0, available - 0.5);
+            facadeTop = height - roofHeight;   // walls end where the roof starts
+            if (available < 1.0 || facadeTop - baseOffset < 0.5) {
+                // Conflict: the roof does not fit above min_height -> flat
+                if (buildingLog()) console.log('🏗️ Conflict: roof:height does not fit above min_height — roof disabled, rendered flat');
+                roofShape = 'flat';
+                roofHeight = 0;
+                facadeTop = height;
+            }
+        }
         if (height - baseOffset < 0.5) {
             if (buildingLog()) console.log(`🏗️ Conflict: min_height (${baseOffset.toFixed(1)}m) >= height (${height.toFixed(1)}m) — extrusion disabled`);
             if (feature && feature.set) feature.set('buildingExtrusionDisabled', 'min_height >= height');
             return null;
-        }
-
-        // Roof size per S3DB: facade height = height - roof:height (there is no
-        // building:height tag). Sized via roof:height / roof:angle / roof:levels.
-        const fp = analyzeFootprint(outerLonLat);
-        let roofShape = canonicalRoofShape(tags['roof:shape']);
-        let roofHeight = resolveRoofHeight(tags, roofShape, height, fp);
-        let facadeTop = height - roofHeight;
-        if (roofShape !== 'flat' && facadeTop < 1) {
-            // Conflict: roof taller than the building -> disable the roof only
-            if (buildingLog()) console.log('🏗️ Conflict: roof:height consumes the whole height= of the building — roof disabled, rendered flat');
-            roofShape = 'flat';
-            roofHeight = 0;
-            facadeTop = height;
         }
         const roofColorExplicit = !!(tags['roof:colour'] ||
             ROOF_MATERIAL_COLORS[(tags['roof:material'] || '').toString().trim().toLowerCase()]);
@@ -1473,17 +1868,26 @@ function createBuildingEntity(buildingData, container) {
                 }));
             }
         } else if (roofHeight > 0 && buildingData.outerLonLat) {
-            // Pitched shapes: triangle-mesh roof over the facade prism
-            const roofVertexData = computeRoofVertexHeights(
-                roofShape, analyzeFootprint(buildingData.outerLonLat), facadeAbs, roofHeight, tags);
-            const primitive = buildRoofPrimitive({
-                outerLonLat: buildingData.outerLonLat,
-                vertexHeights: roofVertexData.vertexHeights,
-                centroidHeight: roofVertexData.centroidHeight,
-                eaveAbs: facadeAbs,
-                roofColor: roofColor,
-                facadeColor: color
-            });
+            // Pitched shapes: a lofted roof mesh over the facade prism. Each
+            // outline edge rises to the ridge as flat faces, so the roof has
+            // a real ridge line, hip ends or apex. crosspitched keeps the fan.
+            const roofFp = analyzeFootprint(buildingData.outerLonLat);
+            const loftMesh = computeRoofLoftMesh(roofShape, roofFp, facadeAbs, roofHeight, tags);
+            let primitive = null;
+            if (loftMesh) {
+                primitive = buildLoftRoofPrimitive(loftMesh, roofColor, color);
+            } else {
+                const roofVertexData = computeRoofVertexHeights(
+                    roofShape, roofFp, facadeAbs, roofHeight, tags);
+                primitive = buildRoofPrimitive({
+                    outerLonLat: buildingData.outerLonLat,
+                    vertexHeights: roofVertexData.vertexHeights,
+                    centroidHeight: roofVertexData.centroidHeight,
+                    eaveAbs: facadeAbs,
+                    roofColor: roofColor,
+                    facadeColor: color
+                });
+            }
             if (primitive) addRoofVisual(feature, 'primitive', primitive);
         }
 
