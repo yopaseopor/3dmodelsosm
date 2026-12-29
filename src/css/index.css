@@ -1590,13 +1590,15 @@ body:has(#map.viewer-active) #map-attributions {
 }
 
 /* Floating editor for the selected 3DMR model. The round handle itself is a
-   Cesium billboard at the model's base, not part of this panel. */
+   Cesium billboard at the model's base, not part of this panel.
+   z-index must stay above the Memory & data panel (#osm3d-resources, 10000),
+   which sits in the same bottom-right corner and used to hide this editor. */
 #threedmr-rotate-panel {
     display: none;
     position: fixed;
     right: 12px;
     bottom: 12px;
-    z-index: 1450;
+    z-index: 10010;
     width: 260px;
     max-width: calc(100vw - 24px);
     padding: 8px 10px 10px;

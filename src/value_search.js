@@ -769,27 +769,13 @@ function processQueryResults(allFeatures, key, value) {
 }
 
 /**
- * Execute a single query with retry logic
+ * Execute a single query once on the selected server. No automatic retry.
  * @param {string} query - The query to execute
  * @param {string} queryType - Type of query for logging
- * @param {number} retryCount - Current retry attempt
- * @param {number} serverRetryCount - Current retry attempt on same server
  * @returns {Promise} Promise resolving to features array
  */
-function executeSingleQuery(query, queryType, retryCount = 0, serverRetryCount = 0) {
+function executeSingleQuery(query, queryType) {
     return new Promise((resolve, reject) => {
-        // Add server retry parameter to track retries on same server
-        const maxServerRetries = 2; // Retry same server up to 2 times
-        const maxTotalRetries = 5; // Maximum total retries across all servers
-        
-        // Update button to show retry status
-        if (retryCount > 0) {
-            const retryText = serverRetryCount > 0 
-                ? `Retrying same server... (${serverRetryCount}/${maxServerRetries})`
-                : `Retrying server ${retryCount}/${maxTotalRetries}`;
-            $('#execute-query-btn').text(retryText).prop('disabled', false);
-        }
-
         const client = new XMLHttpRequest();
         client.open('POST', config.overpassApi());
         client.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
@@ -819,93 +805,20 @@ function executeSingleQuery(query, queryType, retryCount = 0, serverRetryCount =
                     console.error('Error parsing XML response:', parseError);
                     reject(parseError);
                 }
-            } else {
-                console.error('Request failed with status:', client.status);
-                if (client.status === 504 || client.status === 429 || client.status >= 500) {
-                    // First try retrying the same server a few times
-                    if (serverRetryCount < maxServerRetries) {
-                        console.log(`Retrying same server (attempt ${serverRetryCount + 1}/${maxServerRetries}) in 30 seconds...`);
-                        const retryText = `Retrying same server... (${serverRetryCount + 1}/${maxServerRetries})`;
-                        $('#execute-query-btn').text(retryText).prop('disabled', false);
-                        setTimeout(() => {
-                            executeSingleQuery(query, queryType, retryCount, serverRetryCount + 1)
-                                .then(resolve)
-                                .catch(reject);
-                        }, 30000); // Wait 30 seconds before retry on same server
-                        return;
-                    }
-                    
-                    // After exhausting same server retries, switch to fallback servers
-                    if (retryCount < maxTotalRetries) {
-                        console.log(`Switching to fallback server (attempt ${retryCount + 1}/${maxTotalRetries})...`);
-                        const retryText = `Retrying server ${retryCount + 1}/${maxTotalRetries}`;
-                        $('#execute-query-btn').text(retryText).prop('disabled', false);
-                        // Use fallback server for retries
-                        const originalOverpassApi = config.overpassApi;
-                        config.overpassApi = config.overpassApiFallback;
-                        setTimeout(() => {
-                            executeSingleQuery(query, queryType, retryCount + 1, 0)
-                                .then(resolve)
-                                .catch(reject);
-                        }, 2000); // Wait 2 seconds before retry with different server
-                        // Restore original function after retry
-                        setTimeout(() => {
-                            config.overpassApi = originalOverpassApi;
-                        }, 2500);
-                        return;
-                    } else {
-                        reject(new Error(`All retry attempts failed (${queryType} query)`));
-                    }
-                } else {
+                            } else {
+                    console.error('Request failed with status:', client.status);
                     reject(new Error(`HTTP ${client.status} (${queryType} query)`));
                 }
-            }
         };
 
         client.onerror = function() {
             console.error('Network error');
-            // Retry with fallback server if we haven't retried too many times
-            if (retryCount < 3) {
-                console.log(`Retrying with fallback server due to network error (attempt ${retryCount + 1}/3)...`);
-                // Use fallback server for retries
-                const originalOverpassApi = config.overpassApi;
-                config.overpassApi = config.overpassApiFallback;
-                setTimeout(() => {
-                    executeSingleQuery(query, queryType, retryCount + 1)
-                        .then(resolve)
-                        .catch(reject);
-                }, 2000); // Wait 2 seconds before retry
-                // Restore original function after retry
-                setTimeout(() => {
-                    config.overpassApi = originalOverpassApi;
-                }, 2500);
-                return;
-            } else {
-                reject(new Error(`Network error - all servers failed (${queryType} query)`));
-            }
+            reject(new Error(`Network error (${queryType} query)`));
         };
 
         client.ontimeout = function() {
             console.error('Request timed out');
-            // Retry with fallback server if we haven't retried too many times
-            if (retryCount < 3) {
-                console.log(`Retrying with fallback server due to timeout (attempt ${retryCount + 1}/3)...`);
-                // Use fallback server for retries
-                const originalOverpassApi = config.overpassApi;
-                config.overpassApi = config.overpassApiFallback;
-                setTimeout(() => {
-                    executeSingleQuery(query, queryType, retryCount + 1)
-                        .then(resolve)
-                        .catch(reject);
-                }, 2000); // Wait 2 seconds before retry
-                // Restore original function after retry
-                setTimeout(() => {
-                    config.overpassApi = originalOverpassApi;
-                }, 2500);
-                return;
-            } else {
-                reject(new Error(`Timeout: All servers overloaded (${queryType} query)`));
-            }
+            reject(new Error(`Timeout (${queryType} query)`));
         };
 
         client.send(query);
@@ -1775,6 +1688,14 @@ function createTagOverlay(key, value, query) {
         const existingOverlay = existingLayers.find(layer => layer.get('id') === overlayId);
 
         if (existingOverlay) {
+            // Release the previous run's 3D content before the OL layer goes
+            // away, or the next sweep places a fresh copy over it: two models
+            // per point, the old one still carrying the user's rotation.
+            if (window.modelRenderer &&
+                typeof window.modelRenderer.releaseLayerFeature3D === 'function') {
+                window.modelRenderer.releaseLayerFeature3D(existingOverlay);
+            }
+
             // Remove the existing overlay to allow fresh query
             tagQueriesGroup.getLayers().remove(existingOverlay);
 
@@ -1809,17 +1730,16 @@ function initValueSearch() {
     // Add server selector before the search input (only if not already present)
     const serverSelectorContainer = $('#server-selector-container');
     if (serverSelectorContainer.length === 0) {
+        const configuredServers = (window.config && Array.isArray(window.config._overpassServers))
+            ? window.config._overpassServers
+            : [];
+        const serverOptionsHtml = configuredServers.map((url, index) =>
+            `                    <option value="${index}">${url}</option>`).join('\n');
         const serverSelectorHtml = `
             <div id="server-selector-container" style="margin-bottom: 10px; border: 1px solid red; padding: 5px;">
                 <label for="overpass-server-select">${window.getTranslation ? window.getTranslation('overpassServer') : 'Overpass API Server'}:</label>
                 <select id="overpass-server-select" style="margin-left: 5px; padding: 2px;">
-                    <option value="0">https://overpass-api.de/api/interpreter</option>
-                    <option value="1">https://overpass.kumi.systems/api/interpreter</option>
-                    <option value="2">https://overpass.saltant.org/api/interpreter</option>
-                    <option value="3">https://overpass.private.coffee/api/interpreter</option>
-                    <option value="4">https://overpass.openstreetmap.fr/api/interpreter</option>
-                    <option value="5">https://overpass.osm.ch/api/interpreter</option>
-                    <option value="6">https://z.overpass-api.de/api/interpreter</option>
+${serverOptionsHtml}
                 </select>
                 <label for="overpass-timeout-select" style="margin-left: 15px;">${window.getTranslation ? window.getTranslation('overpassTimeout') : 'Overpass Timeout'}:</label>
                 <select id="overpass-timeout-select" style="margin-left: 5px; padding: 2px;">
@@ -1847,7 +1767,12 @@ function initValueSearch() {
     } else {
         console.log('🔍 DEBUG: Server selector already exists, skipping creation');
     }        // Set current server from localStorage (always update in case it changed)
-        const currentServerIndex = parseInt(localStorage.getItem('overpassServerIndex') || '0');
+        let currentServerIndex = parseInt(localStorage.getItem('overpassServerIndex') || '0');
+        const serverCount = (window.config && Array.isArray(window.config._overpassServers)) ? window.config._overpassServers.length : 0;
+        if (!Number.isFinite(currentServerIndex) || currentServerIndex < 0 || (serverCount > 0 && currentServerIndex >= serverCount)) {
+            currentServerIndex = 0;
+            localStorage.setItem('overpassServerIndex', '0');
+        }
         $('#overpass-server-select').val(currentServerIndex.toString());
 
         // Set current Overpass timeout from localStorage (or config default)
@@ -2375,6 +2300,14 @@ function initValueSearch() {
         // Remove the collected layers
         layersToRemove.forEach(layer => {
             console.log(`🧹 Removing layer: "${layer.get('title')}"`);
+
+            // Release the 3D content (models, draped tiles, signs) before the
+            // layer leaves the map; it lives in Cesium, not in the OL layer.
+            if (window.modelRenderer &&
+                typeof window.modelRenderer.releaseLayerFeature3D === 'function') {
+                window.modelRenderer.releaseLayerFeature3D(layer);
+            }
+
             mapLayers.remove(layer);
 
             // If it's a group, also clear and remove all its sublayers
@@ -2382,6 +2315,10 @@ function initValueSearch() {
                 const subLayers = layer.getLayers().getArray();
                 subLayers.forEach(subLayer => {
                     console.log(`🧹 Removing sublayer: "${subLayer.get('title')}"`);
+                    if (window.modelRenderer &&
+                        typeof window.modelRenderer.releaseLayerFeature3D === 'function') {
+                        window.modelRenderer.releaseLayerFeature3D(subLayer);
+                    }
                     if (subLayer instanceof ol.layer.Vector && subLayer.getSource) {
                         const source = subLayer.getSource();
                         if (source && typeof source.clear === 'function') {
@@ -2410,11 +2347,10 @@ function initValueSearch() {
         console.log('🧹 clearMapLayers completed');
     }
 
-    function executeSingleQuery(query, queryType, retryCount = 0) {
+    function executeSingleQuery(query, queryType) {
         return new Promise((resolve, reject) => {
             const client = new XMLHttpRequest();
-            const apiUrl = retryCount > 0 ? config.overpassApiFallback() : config.overpassApi();
-            client.open('POST', apiUrl);
+            client.open('POST', config.overpassApi());
             client.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8');
             client.timeout = 60000; // Increased timeout to 60 seconds
             
@@ -2445,55 +2381,18 @@ function initValueSearch() {
                     }
                 } else {
                     console.error('Request failed with status:', client.status);
-                    if (client.status === 504 || client.status === 429 || client.status >= 500) {
-                        // Retry with fallback server if we haven't retried too many times
-                        if (retryCount < 3) {
-                            console.log(`Retrying with fallback server (attempt ${retryCount + 1}/3)...`);
-                            setTimeout(() => {
-                                executeSingleQuery(query, queryType, retryCount + 1)
-                                    .then(resolve)
-                                    .catch(reject);
-                            }, 1000); // Wait 1 second before retry
-                            return;
-                        } else {
-                            reject(new Error(`Timeout: All servers overloaded (${queryType} query)`));
-                        }
-                    } else {
-                        reject(new Error(`HTTP ${client.status} (${queryType} query)`));
-                    }
+                    reject(new Error(`HTTP ${client.status} (${queryType} query)`));
                 }
             };
 
             client.onerror = function() {
                 console.error('Network error');
-                // Retry with fallback server if we haven't retried too many times
-                if (retryCount < 3) {
-                    console.log(`Retrying with fallback server due to network error (attempt ${retryCount + 1}/3)...`);
-                    setTimeout(() => {
-                        executeSingleQuery(query, queryType, retryCount + 1)
-                            .then(resolve)
-                            .catch(reject);
-                    }, 1000); // Wait 1 second before retry
-                    return;
-                } else {
-                    reject(new Error(`Network error - all servers failed (${queryType} query)`));
-                }
+                reject(new Error(`Network error (${queryType} query)`));
             };
 
             client.ontimeout = function() {
                 console.error('Request timed out');
-                // Retry with fallback server if we haven't retried too many times
-                if (retryCount < 3) {
-                    console.log(`Retrying with fallback server due to timeout (attempt ${retryCount + 1}/3)...`);
-                    setTimeout(() => {
-                        executeSingleQuery(query, queryType, retryCount + 1)
-                            .then(resolve)
-                            .catch(reject);
-                    }, 1000); // Wait 1 second before retry
-                    return;
-                } else {
-                    reject(new Error(`Timeout: All servers overloaded (${queryType} query)`));
-                }
+                reject(new Error(`Timeout (${queryType} query)`));
             };
 
             client.send(query);

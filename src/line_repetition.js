@@ -41,6 +41,34 @@
     // keeps the footway model; a missing geojson keeps the default everywhere.
     const lineModelMappings = [
 
+{ tags: ['man_made=pipeline', 'substance=oil', 'location=overground'], model: 'w_man_made_pipeline_substance_oil.glb', config: { scale: 1.0, heightOffset: 1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=water', 'location=overground'], model: 'w_man_made_pipeline_substance_water.glb', config: { scale: 1.0, heightOffset: 1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=rainwater', 'location=overground'], model: 'w_man_made_pipeline_substance_rainwater.glb', config: { scale: 1.0, heightOffset: 1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=hot_water', 'location=overground'], model: 'w_man_made_pipeline_substance_hot_water.glb', config: { scale: 1.0, heightOffset: 1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=gas', 'location=overground'], model: 'w_man_made_pipeline_substance_gas.glb', config: { scale: 1.0, heightOffset: 1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=sewage', 'location=overground'], model: 'w_man_made_pipeline_substance_sewage.glb', config: { scale: 1.0, heightOffset: 1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'location=overground'], model: 'w_man_made_pipeline.glb', config: { scale: 1.0, heightOffset: 1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=oil', 'location=overhead'], model: 'w_man_made_pipeline_substance_oil.glb', config: { scale: 1.0, heightOffset: 10.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=water', 'location=overhead'], model: 'w_man_made_pipeline_substance_water.glb', config: { scale: 1.0, heightOffset: 10.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=rainwater', 'location=overhead'], model: 'w_man_made_pipeline_substance_rainwater.glb', config: { scale: 1.0, heightOffset: 10.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=hot_water', 'location=overhead'], model: 'w_man_made_pipeline_substance_hot_water.glb', config: { scale: 1.0, heightOffset: 10.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=gas', 'location=overhead'], model: 'w_man_made_pipeline_substance_gas.glb', config: { scale: 1.0, heightOffset: 10.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=sewage', 'location=overhead'], model: 'w_man_made_pipeline_substance_sewage.glb', config: { scale: 1.0, heightOffset: 10.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'location=overhead'], model: 'w_man_made_pipeline.glb', config: { scale: 1.0, heightOffset: 10.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=oil', 'location=underground'], model: 'w_man_made_pipeline_substance_oil.glb', config: { scale: 1.0, heightOffset: -1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=water', 'location=underground'], model: 'w_man_made_pipeline_substance_water.glb', config: { scale: 1.0, heightOffset: -1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=rainwater', 'location=underground'], model: 'w_man_made_pipeline_substance_rainwater.glb', config: { scale: 1.0, heightOffset: -1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=hot_water', 'location=underground'], model: 'w_man_made_pipeline_substance_hot_water.glb', config: { scale: 1.0, heightOffset: -1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=gas', 'location=underground'], model: 'w_man_made_pipeline_substance_gas.glb', config: { scale: 1.0, heightOffset: -1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=sewage', 'location=underground'], model: 'w_man_made_pipeline_substance_sewage.glb', config: { scale: 1.0, heightOffset: -1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'location=underground'], model: 'w_man_made_pipeline.glb', config: { scale: 1.0, heightOffset: -1.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=oil'], model: 'w_man_made_pipeline_substance_oil.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=water'], model: 'w_man_made_pipeline_substance_water.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=rainwater'], model: 'w_man_made_pipeline_substance_rainwater.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=hot_water'], model: 'w_man_made_pipeline_substance_hot_water.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=gas'], model: 'w_man_made_pipeline_substance_gas.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline', 'substance=sewage'], model: 'w_man_made_pipeline_substance_sewage.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
+{ tags: ['man_made=pipeline'], model: 'w_man_made_pipeline.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['road_markings=edge_line', 'stroke=solid'], model: 'w_stroke_solid.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
         { tags: ['road_markings=lane_divider', 'stroke=dashed'], model: 'w_stroke_dashed.glb', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
 		{ tags: ['barrier=bollard'], model: 'w_barrier_bollard.gltf', config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] } },
@@ -120,6 +148,12 @@
         stroke: {
             default: { interval: 0.30, sideOffset: 0, maxModels: 350, rotationOffset: 0 },
 			solid: { interval: 1.5, sideOffset: 0, maxModels: 10000, rotationOffset: 0 },
+            dashed: { interval: 2, sideOffset: 0, maxModels: 10000, rotationOffset: 0 }
+
+        },
+        man_made: {
+            default: { interval: 0.30, sideOffset: 0, maxModels: 350, rotationOffset: 0 },
+			pipeline: { interval: 2, sideOffset: 0, maxModels: 10000, rotationOffset: 0 },
             dashed: { interval: 2, sideOffset: 0, maxModels: 10000, rotationOffset: 0 }
 
         },

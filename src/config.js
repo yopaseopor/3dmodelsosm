@@ -61,15 +61,15 @@ var config = {
 		noNodesFound: 'No se ha encontrado información.',
 		wayLabel: 'Vía:'
 	},
-	// Shared list of Overpass API servers (must match the selector in value_search.js)
+	// Shared list of Overpass API servers (the selector in value_search.js is built from this list)
 	_overpassServers: [
+		'https://maps.vk.com/osm/tools/overpass/api/interpreter',
+		'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+		'https://ovp.dresel.systems/api/interpreter',
 		'https://overpass-api.de/api/interpreter',
-		'https://overpass.kumi.systems/api/interpreter',
-		'https://overpass.saltant.org/api/interpreter',
-		'https://overpass.private.coffee/api/interpreter',
-		'https://overpass.openstreetmap.fr/api/interpreter',
 		'https://overpass.osm.ch/api/interpreter',
-		'https://z.overpass-api.de/api/interpreter'
+		'https://overpass.osm.lat/api/interpreter',
+		'https://overpass.maprva.org/api/interpreter'
 	],
 	// Default Overpass query timeout in seconds. The UI selector lets the user
 	// override this per session; unset/null falls back to 25 (the historic value).
@@ -83,16 +83,6 @@ var config = {
 			currentServerIndex = 0;
 		}
 		return servers[currentServerIndex];
-	},
-	overpassApiFallback: function() {
-		// Get next available server for fallback when the current one fails
-		var servers = this._overpassServers;
-		var currentIndex = parseInt(localStorage.getItem('overpassServerIndex') || '0');
-		var nextIndex = (currentIndex + 1) % servers.length;
-		localStorage.setItem('overpassServerIndex', nextIndex.toString());
-
-		console.log('Switching to Overpass server:', servers[nextIndex]);
-		return servers[nextIndex];
 	},
 	//@@ Mapas de fondo
 	layers: [

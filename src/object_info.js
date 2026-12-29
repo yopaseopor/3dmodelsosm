@@ -699,7 +699,9 @@
         if (window.threedmr && typeof window.threedmr.selectFeature === 'function') {
             var is3dmr = feature && typeof feature.get === 'function' &&
                 (feature.get('3dmr:id') || feature.get('3dmr'));
-            if (is3dmr) {
+            var canRotate = is3dmr || !!(window.threedmr.canRotateFeature &&
+                window.threedmr.canRotateFeature(feature));
+            if (canRotate) {
                 window.threedmr.selectFeature(feature);
             } else if (typeof window.threedmr.clearSelection === 'function') {
                 window.threedmr.clearSelection();

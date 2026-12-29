@@ -55,6 +55,8 @@
             feature: null,
             el: null,
             titleEl: null,
+            headingEl: null,
+            downloadButton: null,
             slider: null,
             outputEl: null,
             heightInput: null,
@@ -177,6 +179,71 @@
     function getFeatureHeightOffset(feature) {
         var value = Number(feature && feature.get ? feature.get('modelHeightOffset') : 0);
         return isFinite(value) ? value : 0;
+    }
+
+    /**
+     * True when the feature belongs to an Overpass query result layer:
+     * a tag search (key_search / value_search) or a configured query overlay.
+     */
+    function isOverpassQueryFeature(feature) {
+        if (!feature || !state.map || typeof state.map.getLayers !== 'function') return false;
+        var match = false;
+        function visit(layer) {
+            if (match || !layer) return;
+            if (typeof layer.getLayers === 'function') {
+                layer.getLayers().forEach(visit);
+                return;
+            }
+            if (typeof layer.getSource !== 'function') return;
+            var source = layer.getSource();
+            if (!source || typeof source.hasFeature !== 'function') return;
+            var owns = false;
+            try { owns = source.hasFeature(feature); } catch (e) { owns = false; }
+            if (!owns) return;
+            var group = layer.get ? layer.get('group') : null;
+            var type = layer.get ? layer.get('type') : null;
+            var id = layer.get ? layer.get('id') : null;
+            var overlay = layer.overlay;
+            if (group === 'Tag Queries' || type === 'tag-query' ||
+                (typeof id === 'string' && (id.indexOf('tag_') === 0 || id.indexOf('key_') === 0)) ||
+                (overlay && overlay.query)) {
+                match = true;
+            }
+        }
+        state.map.getLayers().forEach(visit);
+        return match;
+    }
+
+    function hasRotatableModel(feature) {
+        if (!feature || typeof feature.get !== 'function') return false;
+        var model = feature.get('osm3dModel') || feature.get('model');
+        if (!model || !model.uri) return false;
+        var uri = String(model.uri);
+        if (/\.(glb|gltf)(\?|#|$)/i.test(uri)) return true;
+        // Point image tiles can be turned as well (see addPointImageModel).
+        if (/\.(jpe?g|png)(\?|#|$)/i.test(uri)) {
+            var geometry = feature.getGeometry && feature.getGeometry();
+            return !!(geometry && geometry.getType && geometry.getType() === 'Point');
+        }
+        return false;
+    }
+
+    function canRotateFeature(feature) {
+        if (!is3D() || !feature || typeof feature.get !== 'function') return false;
+        if (getFeatureId(feature) !== null) return true;
+        return !!(hasRotatableModel(feature) && isOverpassQueryFeature(feature));
+    }
+
+    function sameFeature(a, b) {
+        if (!a || !b) return false;
+        if (a === b) return true;
+        var aId = getFeatureId(a);
+        var bId = getFeatureId(b);
+        if (aId !== null || bId !== null) return aId !== null && aId === bId;
+        var aKey = window.getFeatureKey ? window.getFeatureKey(a) : a.get('osm3dKey');
+        var bKey = window.getFeatureKey ? window.getFeatureKey(b) : b.get('osm3dKey');
+        return aKey !== null && aKey !== undefined && bKey !== null && bKey !== undefined &&
+            String(aKey) === String(bKey);
     }
 
     function getSavedTransform(id) {
@@ -383,6 +450,14 @@
             clearRotation();
         }
         unloadModels(state.source.getFeatures().slice());
+        // Also release the layer's plain results (point image tiles) and any
+        // glb models still tracked, so the next refresh does not stack a
+        // second copy over the old one.
+        if (window.modelRenderer &&
+            typeof window.modelRenderer.releaseLayerFeature3D === 'function' &&
+            state.layer) {
+            window.modelRenderer.releaseLayerFeature3D(state.layer);
+        }
         state.source.clear();
         return reopenId;
     }
@@ -687,7 +762,11 @@
     function rememberFeatureTransform() {
         var feature = state.rotation.feature;
         if (!feature) return;
-        setSavedTransform(getFeatureId(feature), getFeatureRotation(feature),
+        // Only 3DMR ids have a durable entry in localStorage. Other models
+        // (Overpass query results) keep the turn on the feature itself.
+        var id = getFeatureId(feature);
+        if (id === null) return;
+        setSavedTransform(id, getFeatureRotation(feature),
             getFeatureHeightOffset(feature));
     }
 
@@ -872,9 +951,11 @@
 
         state.rotation.el = panel;
         state.rotation.titleEl = panel.querySelector('.threedmr-rotate-title');
+        state.rotation.headingEl = panel.querySelector('.threedmr-rotate-head strong');
         state.rotation.slider = panel.querySelector('#threedmr-rotate-slider');
         state.rotation.outputEl = panel.querySelector('.threedmr-rotate-output');
         state.rotation.heightInput = panel.querySelector('#threedmr-rotate-height');
+        state.rotation.downloadButton = panel.querySelector('#threedmr-rotate-download');
 
         panel.querySelector('.threedmr-rotate-close').addEventListener('click', function () {
             clearRotation();
@@ -906,7 +987,7 @@
     }
 
     function selectFeature(feature) {
-        if (!is3D() || getFeatureId(feature) === null) return false;
+        if (!canRotateFeature(feature)) return false;
         var anchor = featureAnchorLonLat(feature);
         if (!anchor) return false;
 
@@ -916,7 +997,21 @@
 
         var panel = ensureRotationPanel();
         if (!panel) return false;
-        var title = feature.get('name') || feature.get('title') || ('3DMR model #' + getFeatureId(feature));
+        var is3dmr = getFeatureId(feature) !== null;
+        panel.setAttribute('aria-label', is3dmr ? 'Adjust 3DMR model' : 'Adjust 3D model');
+        if (state.rotation.headingEl) {
+            state.rotation.headingEl.textContent = is3dmr ? 'Adjust 3DMR model' : 'Adjust model';
+        }
+        if (state.rotation.downloadButton) {
+            state.rotation.downloadButton.style.display = is3dmr ? '' : 'none';
+        }
+        var title = feature.get('name') || feature.get('title');
+        if (!title) {
+            var featureId = feature.getId ? feature.getId() : null;
+            title = is3dmr
+                ? ('3DMR model #' + getFeatureId(feature))
+                : (featureId ? ('OSM feature ' + featureId) : 'OSM feature');
+        }
         if (state.rotation.titleEl) state.rotation.titleEl.textContent = title;
         panel.classList.add('threedmr-rotate-visible');
         document.body.classList.add('threedmr-rotate-open');
@@ -1009,7 +1104,7 @@
         } catch (e) { picks = []; }
         for (var i = 0; i < picks.length; i++) {
             var feature = pickedFeature(picks[i]);
-            if (feature && getFeatureId(feature) !== null) {
+            if (feature && canRotateFeature(feature)) {
                 selectFeature(feature);
                 return;
             }
@@ -1025,8 +1120,7 @@
         var isHandle = !!(picked && picked.id === state.rotation.handle);
         var pickedModelFeature = pickedFeature(picked);
         var isSelectedModel = !!(pickedModelFeature &&
-            getFeatureId(pickedModelFeature) !== null &&
-            getFeatureId(pickedModelFeature) === getFeatureId(state.rotation.feature));
+            sameFeature(pickedModelFeature, state.rotation.feature));
         if (!isHandle && !isSelectedModel) return;
 
         state.rotation.dragging = true;
@@ -1303,6 +1397,7 @@
     // Public API used by object_info.js and the console.
     window.threedmr = {
         selectFeature: selectFeature,
+        canRotateFeature: canRotateFeature,
         clearSelection: clearRotation,
         clearRotation: clearRotation,
         downloadGeoJSON: downloadGeoJSON,

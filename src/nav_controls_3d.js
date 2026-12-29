@@ -179,6 +179,21 @@
             keepEmoji: false
         },
         {
+            id: 'nav3d-lantern-btn',
+            slot: 'view',
+            icon: '🏮',
+            title: 'Lantern: illuminate models near the cursor',
+            ariaLabel: 'Lantern: illuminate models near the cursor',
+            ariaPressed: false
+        },
+        {
+            id: 'nav3d-reload-view-btn',
+            slot: 'view',
+            icon: '🔄',
+            title: 'Reload models only for the place you are looking at',
+            ariaLabel: 'Reload models in the current view'
+        },
+        {
             id: 'nav3d-flat-ground-btn',
             slot: 'view',
             icon: 'DEM OFF',
@@ -1577,6 +1592,12 @@
                 #nav3d-controls #nav3d-inspect-btn.nav3d-inspect-active {
                     background: #c8daf8; border-color: #1a73e8;
                 }
+                #nav3d-controls #nav3d-lantern-btn.nav3d-lantern-active {
+                    background: #fff3cd; border-color: #d39e00;
+                }
+                #nav3d-controls #nav3d-reload-view-btn.nav3d-reload-view-active {
+                    background: #c8daf8; border-color: #1a73e8;
+                }
                 #nav3d-controls #nav3d-flat-ground-btn {
                     font-size: calc(var(--nav3d-btn-font) * 0.58); letter-spacing: -0.4px;
                 }
@@ -1741,6 +1762,15 @@
                     <label class="nav3d-layer-select">
                         Layer
                         <select id="nav3d-layer-select" aria-label="Select OSM layer"></select>
+                    </label>
+                    <label class="nav3d-layer-select">
+                        Location
+                        <select id="nav3d-location-select" aria-label="Filter models by location">
+                            <option value="all" selected>All</option>
+                            <option value="underground">Underground (layer -1 or *)</option>
+                            <option value="overground">Overground (layer 0)</option>
+                            <option value="overhead">Overhead (layer 1 or *)</option>
+                        </select>
                     </label>
                     <label class="nav3d-pointer-setting">
                         Sign mode
@@ -1920,6 +1950,18 @@
                 ev.stopPropagation();
                 if (window.modelRenderer && typeof window.modelRenderer.setActiveOsmLayer === 'function') {
                     window.modelRenderer.setActiveOsmLayer(layerSelect.value || null);
+                }
+            });
+        }
+        const locationSelect = panel.querySelector('#nav3d-location-select');
+        if (locationSelect) {
+            if (window.modelRenderer && typeof window.modelRenderer.getActiveLocation === 'function') {
+                locationSelect.value = window.modelRenderer.getActiveLocation() || 'all';
+            }
+            locationSelect.addEventListener('change', function (ev) {
+                ev.stopPropagation();
+                if (window.modelRenderer && typeof window.modelRenderer.setActiveLocation === 'function') {
+                    window.modelRenderer.setActiveLocation(locationSelect.value);
                 }
             });
         }
@@ -2118,6 +2160,50 @@
                 if (!window.objectInfo || typeof window.objectInfo.setEnabled !== 'function') return;
                 syncInspectButton(window.objectInfo.setEnabled(!window.objectInfo.isEnabled()));
             });
+        }
+        const lanternBtn = panel.querySelector('#nav3d-lantern-btn');
+        if (lanternBtn) {
+            const syncLanternButton = function (on) {
+                lanternBtn.classList.toggle('nav3d-lantern-active', !!on);
+                lanternBtn.setAttribute('aria-pressed', String(!!on));
+                lanternBtn.title = on
+                    ? 'Lantern on — click to stop' : 'Lantern: illuminate models near the cursor';
+                lanternBtn.setAttribute('aria-label', lanternBtn.title);
+            };
+            if (!window.modelRenderer || typeof window.modelRenderer.setLanternEnabled !== 'function') {
+                lanternBtn.disabled = true;
+                console.error('3D navigation: lantern controls are unavailable');
+            } else {
+                syncLanternButton(window.modelRenderer.isLanternEnabled && window.modelRenderer.isLanternEnabled());
+                lanternBtn.addEventListener('click', function (ev) {
+                    ev.stopPropagation();
+                    const on = !(window.modelRenderer.isLanternEnabled && window.modelRenderer.isLanternEnabled());
+                    syncLanternButton(window.modelRenderer.setLanternEnabled(on));
+                });
+                window.addEventListener('ol3dDestroyed', function () {
+                    window.modelRenderer.setLanternEnabled(false);
+                    syncLanternButton(false);
+                });
+            }
+        }
+        const reloadViewBtn = panel.querySelector('#nav3d-reload-view-btn');
+        if (reloadViewBtn) {
+            if (!window.modelRenderer || typeof window.modelRenderer.reloadCurrentView !== 'function') {
+                reloadViewBtn.disabled = true;
+                console.error('3D navigation: reload-view is unavailable');
+            } else {
+                reloadViewBtn.addEventListener('click', function (ev) {
+                    ev.stopPropagation();
+                    const removed = window.modelRenderer.reloadCurrentView();
+                    reloadViewBtn.classList.add('nav3d-reload-view-active');
+                    setTimeout(function () {
+                        reloadViewBtn.classList.remove('nav3d-reload-view-active');
+                    }, 400);
+                    if (window.globalDebugConfig && window.globalDebugConfig.lineRepetition) {
+                        console.log('3D navigation: reload current view, unloaded ' + removed + ' primitive(s)');
+                    }
+                });
+            }
         }
         const flatGroundBtn = panel.querySelector('#nav3d-flat-ground-btn');
         const updateFlatGroundButton = function (enabled) {

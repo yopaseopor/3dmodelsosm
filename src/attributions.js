@@ -268,6 +268,23 @@
             models: ['w_taxon_arecaceae'],
             html: '(modified) - Palm model by ' + creditLink('https://blendswap.com/profile/172191', 'Oliver MH') +
                 ' on ' + creditLink('https://blendswap.com/blend/17074', 'Blend Swap')
+        },
+        {
+            title: 'natural=tree species models',
+            models: [
+                'seedthree_norway_maple', 'seedthree_sycamore_maple', 'seedthree_red_maple',
+                'seedthree_english_oak', 'seedthree_white_oak', 'seedthree_small_leaved_lime',
+                'seedthree_common_lime', 'seedthree_horse_chestnut', 'seedthree_london_plane',
+                'seedthree_european_ash', 'seedthree_olive', 'seedthree_walnut',
+                'seedthree_apple', 'seedthree_cherry', 'seedthree_paper_birch',
+                'seedthree_quaking_aspen', 'seedthree_american_beech', 'seedthree_sweetgum',
+                'seedthree_tulip_poplar', 'seedthree_date_palm', 'seedthree_pine',
+                'seedthree_douglas_fir', 'seedthree_common_juniper', 'seedthree_flowering_dogwood',
+                'seedthree_weeping_willow', 'seedthree_fig'
+            ],
+            html: 'Trees generated with ' +
+                creditLink('https://github.com/SkyeShark/SeedThree', 'SeedThree') +
+                ' by SkyeShark (MIT)'
         }
     ];
 

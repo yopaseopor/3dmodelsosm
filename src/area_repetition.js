@@ -94,6 +94,15 @@ const areaRepetitionConfigs = [
         description: 'ground'
     },
     {
+        tags: ['fire_hydrant:type=underground'],
+        model: 'i_fire_hydrant_type_underground.jpg',
+        config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] },
+        spacing: 1.0, // 1 meter spacing for area-tagged footways
+        maxModels: 5000,
+		textureRepeatCount: 1,
+        description: 'Area-tagged kerb areas'
+     },
+    {
         tags: ['area:barrier=kerb'],
         model: 'i_kerb.jpg',
         config: { scale: 1.0, heightOffset: 0.0, rotation: [0, 0, 0] },

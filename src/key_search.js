@@ -512,25 +512,21 @@ function initKeySearch() {
                 // Show loading indicator
                 if (window.loading) window.loading.show();
 
-                makeRequestWithRetry.call(this, query, 3, 2000); // 3 retries, 2 second delay
+                makeRequest.call(this, query);
 
-                function makeRequestWithRetry(queryData, maxRetries, delayMs) {
+                function makeRequest(queryData) {
                     const client = new XMLHttpRequest();
-                    client.open('POST', config.overpassApi());
+                    const apiUrl = config.overpassApi();
+                    client.open('POST', apiUrl);
                     client.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8');
                     client.timeout = 15000; // 15 second timeout for retries
-                    console.log('🎯 Sending request to:', config.overpassApi());
+                    console.log('🎯 Sending request to:', apiUrl);
                     console.log('🎯 Request data:', queryData);
 
                     client.ontimeout = function () {
                         console.error('🎯 Request timed out after 15 seconds');
-                        if (maxRetries > 0) {
-                            console.log('🎯 Retrying request in', delayMs, 'ms...');
-                            setTimeout(() => makeRequestWithRetry.call(this, queryData, maxRetries - 1, delayMs), delayMs);
-                        } else {
-                            if (window.loading) window.loading.hide();
-                            $('#execute-key-query-btn').prop('disabled', false).text(`${window.getTranslation ? window.getTranslation('queryTimeout') : 'Query Timeout'}`);
-                        }
+                        if (window.loading) window.loading.hide();
+                        $('#execute-key-query-btn').prop('disabled', false).text(`${window.getTranslation ? window.getTranslation('queryTimeout') : 'Query Timeout'}`);
                     }.bind(this);
 
                     client.onloadend = function () {
@@ -540,12 +536,7 @@ function initKeySearch() {
 
                     client.onerror = function () {
                         console.error('🎯 Error loading tag data:', client.status, client.statusText);
-                        if (maxRetries > 0) {
-                            console.log('🎯 Retrying request in', delayMs, 'ms...');
-                            setTimeout(() => makeRequestWithRetry.call(this, queryData, maxRetries - 1, delayMs), delayMs);
-                        } else {
-                            $('#execute-key-query-btn').prop('disabled', false).text(`${window.getTranslation ? window.getTranslation('queryFailed') : 'Query Failed'}`);
-                        }
+                        $('#execute-key-query-btn').prop('disabled', false).text(`${window.getTranslation ? window.getTranslation('queryFailed') : 'Query Failed'}`);
                     }.bind(this);
 
                     client.onload = function () {
@@ -809,7 +800,16 @@ function initKeySearch() {
 
         if (existingLayer) {
             console.log('🔍 Overlay already exists in group, re-executing query');
-            
+
+            // Release the previous run's 3D content (glb models, draped tiles,
+            // POI signs) BEFORE the OL layer goes away, or the next sweep
+            // would place a fresh copy over it: two models per point, the old
+            // one keeping the heading the user had rotated it to.
+            if (window.modelRenderer &&
+                typeof window.modelRenderer.releaseLayerFeature3D === 'function') {
+                window.modelRenderer.releaseLayerFeature3D(existingLayer);
+            }
+
             // Remove existing layer first
             layersCollection.remove(existingLayer);
             
@@ -841,6 +841,14 @@ function initKeySearch() {
                 console.log('🔍 Multiple Tag Queries groups found, removing extras');
                 // Remove extra groups
                 existingTagGroups.slice(1).forEach(group => {
+                    // Release each sublayer's 3D content before it leaves the
+                    // map; group layers keep no source of their own.
+                    if (window.modelRenderer &&
+                        typeof window.modelRenderer.releaseLayerFeature3D === 'function') {
+                        (group.getLayers ? group.getLayers().getArray() : []).forEach(function (sub) {
+                            window.modelRenderer.releaseLayerFeature3D(sub);
+                        });
+                    }
                     window.map.removeLayer(group);
                     console.log('🔍 Removed extra Tag Queries group');
                 });
